@@ -7,7 +7,9 @@ import socket
 import threading
 import time
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -311,6 +313,61 @@ def test_unknown_resources_use_the_error_format(client):
     r = client.get("/api/v1/competitors/nope")
     assert r.status_code == 404 and r.json()["error"]["code"] == "not_found"
     assert client.get("/api/v1/nothing-here").json()["error"]["code"] == "not_found"
+
+
+@pytest.mark.db
+def test_price_series_lowest_price_per_capture_time(client):
+    def create_product(reference):
+        r = client.post(
+            "/api/v1/products",
+            json={"competitor": "toy", "url": f"https://shop.toy.test/p/{reference}", "catalog_reference": reference},
+        )
+        assert r.status_code == 201, r.text
+        return r.json()["id"]
+
+    def add_price(product_id, price, observed_at, capture_id, **extra):
+        body = {"product_id": product_id, "price": price, "observed_at": observed_at, "capture_id": capture_id}
+        r = client.post("/api/v1/observations", json={**body, **extra})
+        assert r.status_code == 201, r.text
+
+    a, b, empty = create_product("PS1"), create_product("PS2"), create_product("PS3")
+    t1, t2 = "2026-03-01T10:00:00Z", "2026-03-05T10:00:00Z"
+    add_price(a, "9.50", t2, str(uuid4()), is_promotional=False)  # inserted first: output must still be sorted
+    tiers = str(uuid4())  # two tiers of one capture: the cheapest one wins
+    add_price(a, "12.34", t1, tiers, quantity="1", is_promotional=False)
+    add_price(a, "10.00", t1, tiers, quantity="100", is_promotional=True)
+    add_price(b, "15", t1, str(uuid4()))
+    add_price(b, "20", "2026-02-20T08:00:00Z", str(uuid4()))
+
+    # the response follows the ids order; the route is not shadowed by /{product_id} (would be a 422)
+    r = client.get("/api/v1/products/price-series", params={"ids": f"{b},{a},{empty}"})
+    assert r.status_code == 200, r.text
+    series = r.json()
+    assert [s["product_id"] for s in series] == [b, a, empty]
+    assert series[0]["currency"] == "EUR"
+    assert [(p["observed_at"], Decimal(p["price"]), p["is_promotional"]) for p in series[0]["points"]] == [
+        ("2026-02-20T08:00:00Z", Decimal("20"), None),
+        (t1, Decimal("15"), None),
+    ]
+    assert [(p["observed_at"], Decimal(p["price"]), p["is_promotional"]) for p in series[1]["points"]] == [
+        (t1, Decimal("10.00"), True),
+        (t2, Decimal("9.50"), False),
+    ]
+    assert all(isinstance(p["price"], str) for s in series for p in s["points"])
+    assert series[2] == {"product_id": empty, "currency": None, "points": []}
+
+    missing = client.get("/api/v1/products/price-series", params={"ids": f"{a},987654321"})
+    assert missing.status_code == 404 and missing.json()["error"]["code"] == "not_found"
+
+
+@pytest.mark.db
+@pytest.mark.parametrize(
+    "ids",
+    ["", "abc", "1,,2", "1,", "0", "-3", "1.5", "1,1", ",".join(str(i) for i in range(1, 27))],
+)
+def test_price_series_rejects_bad_ids(client, ids):
+    r = client.get("/api/v1/products/price-series", params={"ids": ids})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "invalid_ids", r.text
 
 
 def test_committed_openapi_schema_is_up_to_date():

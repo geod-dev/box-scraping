@@ -8,6 +8,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy import delete, func, or_, select, true
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.exc import IntegrityError
 
 from competitor_catalog.api import schemas, views
@@ -213,6 +214,62 @@ def product_facets(
     return schemas.ProductFacets(
         total=total, brands=counts(Product.brand), statuses=counts(Product.status), attributes=attributes
     )
+
+
+def _parse_ids(raw: str) -> list[int]:
+    parts = [part.strip() for part in raw.split(",")]
+    if not all(part.isascii() and part.isdigit() and int(part) > 0 for part in parts):
+        raise ApiError(422, "invalid_ids", "ids must be comma-separated positive integers, e.g. 12,40,7")
+    ids = [int(part) for part in parts]
+    if len(ids) > 25:
+        raise ApiError(422, "invalid_ids", "at most 25 ids")
+    if len(set(ids)) != len(ids):
+        raise ApiError(422, "invalid_ids", "ids must be distinct")
+    return ids
+
+
+# declared before the /{product_id} routes: "price-series" must not be parsed as a product id
+@router.get(
+    "/price-series",
+    response_model=list[schemas.PriceSeriesOut],
+    summary="Price history of several products, one series each (chart)",
+)
+def price_series(
+    session: SessionDep,
+    ids: Annotated[str, Query(description="comma-separated distinct product ids, 1 to 25 (e.g. 12,40,7)")],
+):
+    """Per product, one point per capture time with the lowest price of that time, oldest first.
+    The series come in the order of ``ids``; a product without observations has no points."""
+    product_ids = _parse_ids(ids)
+    existing = set(session.scalars(select(Product.id).where(Product.id.in_(product_ids))))
+    for product_id in product_ids:
+        if product_id not in existing:
+            raise not_found("product", product_id)
+    # one query: DISTINCT ON keeps, per product and capture time, the cheapest observation
+    rows = session.scalars(
+        select(ScrapeObservation)
+        .where(ScrapeObservation.product_id.in_(product_ids))
+        .ext(distinct_on(ScrapeObservation.product_id, ScrapeObservation.observed_at))
+        .order_by(
+            ScrapeObservation.product_id,
+            ScrapeObservation.observed_at,
+            ScrapeObservation.price,
+            ScrapeObservation.id,
+        )
+    )
+    series: dict[int, list[ScrapeObservation]] = {product_id: [] for product_id in product_ids}
+    for observation in rows:
+        series[observation.product_id].append(observation)
+    return [
+        {
+            "product_id": product_id,
+            "currency": points[-1].currency if points else None,
+            "points": [
+                {"observed_at": p.observed_at, "price": p.price, "is_promotional": p.is_promotional} for p in points
+            ],
+        }
+        for product_id, points in series.items()
+    ]
 
 
 @router.get(

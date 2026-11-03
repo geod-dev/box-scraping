@@ -434,7 +434,9 @@ open: see [Live events](#live-events-server-sent-events).
 * Product page: `GET /products/{id}` (adds `category_path`, `listed_in`, all `latest_prices` tiers,
   `attributes`, `images`, `long_description`), `GET /products/{id}/prices/history` (chart;
   `?quantity=` to follow one tier), `GET /products/{id}/prices/for-quantity?quantity=500`
-  (price applicable to a quantity). `GET /products/by-reference/antalis_fr/503623` finds a
+  (price applicable to a quantity). `GET /products/price-series?ids=12,40,7` draws several
+  products on one chart (points: `observed_at`, lowest `price` of that capture, `is_promotional`).
+  `GET /products/by-reference/antalis_fr/503623` finds a
   product by reference.
 
 ## Product matching
@@ -604,6 +606,7 @@ All paths are relative to `/api/v1`. Request/response details: `openapi.json`.
 | POST | `/categories/banned/{ban_id}/unban` | recreate it empty (`{"scrape": true}`: and queue its sync) |
 | GET/POST | `/products` | search / create |
 | GET | `/products/facets` | filter values with counts |
+| GET | `/products/price-series` | price history of 1 to 25 products in one call (`ids=12,40,7`), one series per product in `ids` order: lowest price per capture time |
 | GET | `/products/by-reference/{competitor}/{reference}` | lookup by reference |
 | GET/PATCH/DELETE | `/products/{id}` | detail / update / delete (with its prices) |
 | GET | `/products/{id}/prices` | latest capture (all tiers) |

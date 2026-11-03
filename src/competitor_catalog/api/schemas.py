@@ -492,6 +492,22 @@ class ObservationUpdate(BaseModel):
     metadata: dict[str, Any] | None = None
 
 
+class PricePointOut(BaseModel):
+    """One capture of a product: its lowest price at that time (charts)."""
+
+    observed_at: datetime
+    price: Decimal
+    is_promotional: bool | None
+
+
+class PriceSeriesOut(BaseModel):
+    """Price history of one product. ``currency`` is the one of its latest point; null without points."""
+
+    product_id: int
+    currency: str | None
+    points: list[PricePointOut]
+
+
 class PriceSummary(BaseModel):
     """Latest capture of a product, summarized for lists."""
 

@@ -2551,6 +2551,63 @@
         }
       }
     },
+    "/api/v1/products/price-series": {
+      "get": {
+        "tags": [
+          "products"
+        ],
+        "summary": "Price history of several products, one series each (chart)",
+        "description": "Per product, one point per capture time with the lowest price of that time, oldest first.\nThe series come in the order of ``ids``; a product without observations has no points.",
+        "operationId": "price_series_api_v1_products_price_series_get",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ids",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "comma-separated distinct product ids, 1 to 25 (e.g. 12,40,7)",
+              "title": "Ids"
+            },
+            "description": "comma-separated distinct product ids, 1 to 25 (e.g. 12,40,7)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PriceSeriesOut"
+                  },
+                  "title": "Response Price Series Api V1 Products Price Series Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/products/by-reference/{competitor}/{reference}": {
       "get": {
         "tags": [
@@ -11077,6 +11134,38 @@
         ],
         "title": "Page[RunOut]"
       },
+      "PricePointOut": {
+        "properties": {
+          "observed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Observed At"
+          },
+          "price": {
+            "type": "string",
+            "title": "Price"
+          },
+          "is_promotional": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Promotional"
+          }
+        },
+        "type": "object",
+        "required": [
+          "observed_at",
+          "price",
+          "is_promotional"
+        ],
+        "title": "PricePointOut",
+        "description": "One capture of a product: its lowest price at that time (charts)."
+      },
       "PricePosition": {
         "properties": {
           "competitor_key": {
@@ -11220,6 +11309,40 @@
         "type": "object",
         "title": "PriceRefreshOptionsIn",
         "description": "Options of a price refresh. Leave everything empty to refresh every active product."
+      },
+      "PriceSeriesOut": {
+        "properties": {
+          "product_id": {
+            "type": "integer",
+            "title": "Product Id"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/PricePointOut"
+            },
+            "type": "array",
+            "title": "Points"
+          }
+        },
+        "type": "object",
+        "required": [
+          "product_id",
+          "currency",
+          "points"
+        ],
+        "title": "PriceSeriesOut",
+        "description": "Price history of one product. ``currency`` is the one of its latest point; null without points."
       },
       "PriceSummary": {
         "properties": {
