@@ -81,7 +81,7 @@ one **task**:
 | task | what it does | allowed when |
 |---|---|---|
 | `catalog_sync` | crawls every category/listing page, then every product page: creates/updates categories and products (details, characteristics, images) and records current prices; at the end of a complete full sync, products no longer listed are flagged `missing` | no active job |
-| `price_refresh` | visits the known product pages, records their current prices and re-parses their details from the same page (no extra request; `update_details: false` = prices only). Fast: no category crawl | no active job **and** a full catalog sync was done (`last_full_catalog_at` set) |
+| `price_refresh` | visits the known product pages (one request per page: products sharing a page, such as carton.fr variants, cost one), records their current prices and re-parses their details from the same page (no extra request; `update_details: false` = prices only). Fast: no category crawl | no active job **and** a full catalog sync was done (`last_full_catalog_at` set) |
 | `matching` | associates the competitor's products with Antalis products (see [Product matching](#product-matching)); no web page is fetched | not Antalis itself, no active job, a full catalog sync of the competitor **and** of Antalis, `VOYAGE_API_KEY` set on the server |
 
 Rules enforced by the server (also by the database):
@@ -148,7 +148,7 @@ Notes:
 * Requests are sequential with a minimum delay between request starts (Antalis: 4 s,
   Packdiscount: 0.5 s), so a full Antalis catalog sync takes hours (~2 800 requests ≈ 3 h);
   a price refresh of ~2 300 products ≈ 2.5 h. Cenpac (3 s ± 1 s jitter): a full sync ≈ 15 000
-  requests (≈ 12.5 h), a price refresh ≈ 12 500 requests (≈ 10 h).
+  requests (≈ 12.5 h), a price refresh ≈ 12 500 requests (≈ 10 h). carton.fr (2 s ± 0.5 s): a full sync ≈ 115 requests (≈ 5 min), a price refresh ≈ 74 requests (≈ 3 min): its product pages hold several variants each, so a refresh fetches each page once.
 * `GET /health` → `worker.online` says whether the worker process is alive. When it is
   false, jobs can be queued but will not start: show a warning.
 
@@ -646,7 +646,7 @@ All paths are relative to `/api/v1`. Request/response details: `openapi.json`.
 |---|---|---|
 | `resume_within_hours` | 48 | products synced less than N h ago are confirmed without refetch (0 = refetch all) |
 | `root_urls` | config | crawl only from these URLs (partial scope) |
-| `max_listing_pages` / `max_products` | none | stop after N pages/products (partial scope, for tests) |
+| `max_listing_pages` / `max_products` | none | stop after N listing pages / N product pages (partial scope, for tests). `max_products` counts pages: a page holding several variants counts once |
 | `skip_products` | false | only crawl categories and product links |
 | `allow_mass_missing` / `max_missing_ratio` | false / 0.2 | safety threshold for flagging products missing |
 | `retry_failed_run_id` | none | only the pages that failed in that catalog run (partial scope); `POST /runs/{id}/retry-failed` sets it for you |
@@ -665,7 +665,7 @@ flags anything missing.
 | `skip_fresh_hours` | skip products priced less than N h ago |
 | `include_missing` | also refresh products flagged missing |
 | `update_details` | default `true`: also re-parse descriptions/characteristics/images from the same page (no extra request); `false` = prices only |
-| `limit` | at most N products |
+| `limit` | at most N products (not pages: a page shared by several of them is fetched once) |
 
 `matching`: `mode` = `incremental` (default) | `deprecated` | `all`, `reembed` = `false`
 (default: cached embeddings reused) | `true` (see [Product matching](#product-matching)),

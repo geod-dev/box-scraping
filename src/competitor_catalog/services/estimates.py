@@ -178,8 +178,9 @@ def estimate_job(
                 basis += f"; {replayed} cached by an unfinished sync (replayed, no request)"
         estimate.listing_pages = pages
         estimate.basis.append(basis)
+        # product pages to fetch: a page of several variants is one request, so URLs are counted
         known = session.scalar(
-            select(func.count())
+            select(func.count(func.distinct(Product.url)))
             .select_from(Product)
             .where(Product.competitor_id == competitor_id, Product.status == "active")
         )
@@ -196,7 +197,7 @@ def estimate_job(
             if options.get("resume_within_hours"):
                 cutoff = utcnow() - timedelta(hours=float(options["resume_within_hours"]))
                 recent = session.scalar(
-                    select(func.count())
+                    select(func.count(func.distinct(Product.url)))
                     .select_from(Product)
                     .where(
                         Product.competitor_id == competitor_id,
@@ -205,7 +206,9 @@ def estimate_job(
                     )
                 )
             products = known - recent
-            basis = f"{known} active products in database" + (f", {recent} synced recently (skipped)" if recent else "")
+            basis = f"{known} active product pages in database" + (
+                f", {recent} synced recently (skipped)" if recent else ""
+            )
         elif hint:
             products = hint
             basis = f"{products} products (estimate_hints of the competitor config)"
@@ -220,7 +223,7 @@ def estimate_job(
     elif task == "price_refresh":
         estimate.products = count_price_refresh_selection(session, competitor_id, options)
         estimate.requests = estimate.products
-        estimate.basis.append(f"{estimate.products} products selected by the options")
+        estimate.basis.append(f"{estimate.products} product page(s) to fetch for the products selected by the options")
     else:
         raise ValueError(f"unknown task {task!r}")
     if estimate.requests is not None:
@@ -237,7 +240,7 @@ def _estimate_category_sync(
     subtree = repo.category_subtree_ids(session, competitor_id, category_id)
     estimate.listing_pages = max(1, len(subtree))
     products = session.scalar(
-        select(func.count())
+        select(func.count(func.distinct(Product.url)))
         .select_from(Product)
         .where(Product.id.in_(repo.category_scope_product_ids([category_id])), Product.status == "active")
     )
@@ -250,7 +253,7 @@ def _estimate_category_sync(
         estimate.products = products
         if options.get("max_products") is not None:
             estimate.products = min(products, int(options["max_products"]))
-        estimate.basis.append(f"{products} active products known in the category")
+        estimate.basis.append(f"{products} active product pages known in the category")
     else:
         estimate.basis.append("no product known in the category (empty or just unbanned): size unknown until crawled")
     if estimate.products is not None:
@@ -373,6 +376,7 @@ def competitor_has_full_catalog(session: Session, competitor_id: int) -> bool:
 
 
 def count_price_refresh_selection(session: Session, competitor_id: int, options: dict[str, Any]) -> int:
+    """Pages to fetch for the selected products: the variants sharing a URL are refreshed from one page."""
     category_ids = None
     if options.get("category"):
         category = repo.find_category_by_any(session, competitor_id, str(options["category"]))
@@ -390,4 +394,5 @@ def count_price_refresh_selection(session: Session, competitor_id: int, options:
         fresher_than=utcnow() - timedelta(hours=float(fresh)) if fresh is not None else None,
         limit=options.get("limit"),
     )
-    return session.scalar(select(func.count()).select_from(stmt.subquery()))
+    subquery = stmt.subquery()
+    return session.scalar(select(func.count(func.distinct(subquery.c.url))))

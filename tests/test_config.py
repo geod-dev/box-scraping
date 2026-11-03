@@ -27,6 +27,16 @@ def test_repository_configs_load_and_adapters_resolve():
     assert len(excluded) == 12 and all(isinstance(x, str) for x in excluded)
 
 
+def test_carton_config_uses_the_plan_and_the_polite_rate():
+    carton = load_competitor_configs(DEFAULT_COMPETITOR_CONFIG_DIR)["carton_fr"]
+    assert type(load_adapter(carton)).__name__ == "CartonAdapter"
+    assert carton.request_interval_seconds == 2.0
+    assert carton.request_jitter_seconds == 0.5
+    assert carton.root_urls == ["https://www.carton.fr/plan-du-site"]
+    assert carton.scrapedo["render"] is False
+    assert "block_page_markers" not in carton.options
+
+
 def test_defaults():
     config = parse_competitor_config(dict(VALID))
     assert config.request_interval_seconds == 10.0

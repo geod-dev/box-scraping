@@ -46,6 +46,18 @@ class CompetitorAdapter(ABC):
     def parse_prices(self, page: FetchedPage) -> ProductPricePage:
         """Product detail page -> identity + prices only (used by the price refresh)."""
 
+    def parse_products(self, page: FetchedPage) -> list[ProductData]:
+        """Product page -> every product it holds, one per variant row.
+
+        Pages that carry several products (a variants table: one URL, one product per row)
+        override this and :meth:`parse_price_pages`. The default is one product per page.
+        """
+        return [self.parse_product(page)]
+
+    def parse_price_pages(self, page: FetchedPage) -> list[ProductPricePage]:
+        """Product page -> identity + prices of every product it holds (see :meth:`parse_products`)."""
+        return [self.parse_prices(page)]
+
     def normalize_url(self, url: str, base: str | None = None) -> str:
         """Canonical form used for de-duplication. Override for site-specific rules."""
         return normalize_url(url, base or self.config.base_url)

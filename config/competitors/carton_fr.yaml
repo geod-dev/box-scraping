@@ -1,0 +1,50 @@
+# carton.fr. See README.md "Adding a competitor" and docs/carton-observations.md.
+# ASP.NET MVC site, server-rendered, plain Scrape.do request works (1 credit). Catalog source: the
+# /plan-du-site page (all 40 families + 74 product pages); each family page gives the category row;
+# each product page holds ~4 variants (one DB product per variant row).
+key: carton_fr
+name: carton.fr
+base_url: https://www.carton.fr
+adapter: competitor_catalog.adapters.carton:CartonAdapter
+enabled: true
+
+root_urls:
+  - https://www.carton.fr/plan-du-site
+
+# robots.txt: no Crawl-delay (only /home/identification, /Commande/Paiement/ ... disallowed). No WAF seen over ~130 plain
+# requests. 2 s between starts, +/- 0.5 s jitter: full sync ~115 requests (~5 min), price refresh 74.
+request_interval_seconds: 2.0
+request_jitter_seconds: 0.5
+max_attempts: 3          # a missing page answers a FREE 502 ROTATION_FAILED: retried, then recorded as failed
+default_currency: EUR
+
+# Measured 2026-11 on the full site: plan + 40 families; 74 product pages (1 request each) for 288 variants.
+estimate_hints:
+  listing_pages: 41
+  products: 74
+
+scrapedo:
+  render: false
+  super: false
+  geo_code: fr
+  timeout_ms: 60000
+
+options:
+  # Keys: canonical normalized attribute -> labels (case/accent insensitive, first wins). A label is the column header
+  # ("Longueur (cm)") or "<dimension group> | <header>" ("Dimensions intérieures | Longueur (cm)").
+  attribute_mapping:
+    inner_length_mm: ["Dimensions intérieures | Longueur (cm)"]
+    inner_width_mm: ["Dimensions intérieures | Largeur (cm)", "Dimensions intérieures | Ouverture (cm)"]
+    inner_height_mm: ["Dimensions intérieures | Hauteur (cm)"]
+    length_mm: ["Dimensions extérieures | Longueur (cm)"]
+    width_mm: ["Dimensions extérieures | Largeur (cm)", "Largeur (mm)", "Largeur/laize (cm)"]
+    height_mm: ["Dimensions extérieures | Hauteur (cm)"]
+    roll_length_m: ["Longueur (m)"]
+    diameter_mm: ["Dimensions intérieures | Diamètre (cm)"]
+    thickness_um: ["Epaisseur (µ)"]
+    thickness_mm: ["Epaisseur (mm)"]
+    volume_l: ["Volume (L)"]
+    color: ["Couleur"]
+    quality_code: ["Qualité"]
+    bundle_quantity: ["Paquet de"]
+    pallet_quantity: ["Palette de"]

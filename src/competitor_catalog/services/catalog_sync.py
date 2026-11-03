@@ -48,7 +48,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from competitor_catalog.core.adapter import CompetitorAdapter
 from competitor_catalog.core.errors import PageError, PageParseError
-from competitor_catalog.core.types import PageKind, ProductLink
+from competitor_catalog.core.types import PageKind, ProductData, ProductLink
 from competitor_catalog.db import repositories as repo
 from competitor_catalog.db.models import Product
 from competitor_catalog.db.session import transaction
@@ -377,9 +377,9 @@ class CatalogSync:
             self.observer.check_stop()
             if link.reference and link.reference in processed_refs:
                 continue
-            recent_id = recent.get(f"ref:{link.reference}") or recent.get(f"url:{link.url}")
-            if recent_id is not None and key not in state.prefetched:
-                self._confirm_recent(tracker, state, key, link, recent_id)
+            recent_ids = recent.get(f"ref:{link.reference}") or recent.get(f"url:{link.url}")
+            if recent_ids and key not in state.prefetched:
+                self._confirm_recent(tracker, state, key, link, recent_ids)
                 continue
             if options.max_products is not None and processed >= options.max_products:
                 state.incomplete(f"product limit {options.max_products} reached")
@@ -387,9 +387,7 @@ class CatalogSync:
             processed += 1
             state.processed_product_keys.add(key)
             try:
-                reference = self._process_product(tracker, state, key, link)
-                if reference:
-                    processed_refs.add(reference)
+                processed_refs.update(self._process_product(tracker, state, key, link))
             except FatalFetchError:
                 raise
             except Exception as exc:  # isolate unexpected errors (DB constraint, parser bug...)
@@ -401,22 +399,48 @@ class CatalogSync:
             tracker.flush(_credits(self.fetcher))
             self.observer.progress("sync_products", processed, max(to_fetch, processed))
 
-    def _process_product(self, tracker: RunTracker, state: _CrawlState, key: str, link: ProductLink) -> str | None:
+    def _process_product(self, tracker: RunTracker, state: _CrawlState, key: str, link: ProductLink) -> list[str]:
+        """Stores every product of the page; returns their references (to skip them if listed again)."""
         page = state.prefetched.pop(key, None) or self._fetch(tracker, link.url, "product", state)
         if page is None:
             tracker.bump(products_failed=1)
-            return None
+            return []
         try:
-            data = self.adapter.parse_product(page)
+            items = self.adapter.parse_products(page)
+            if not items:
+                raise PageParseError("page shows no product", url=link.url)
         except PageError as exc:
             self._page_failed(tracker, state, link.url, exc, item_type="product")
             tracker.bump(products_failed=1)
-            return None
+            return []
+        # the variant count of the page: a resume only trusts a page whose variants are all stored
+        for data in items:
+            data.extra["page_variants"] = len(items)
+        references: list[str] = []
+        for data in items:
+            # one transaction and one failure boundary per variant: a broken row keeps its siblings
+            try:
+                reference = self._store_product(tracker, link, data, page, single=len(items) == 1)
+            except FatalFetchError:
+                raise
+            except Exception as exc:  # isolate unexpected errors (DB constraint, parser bug...)
+                log.exception("unexpected error on product %s (%s)", link.url, data.catalog_reference)
+                self._page_failed(tracker, state, link.url, exc, item_type="product")
+                tracker.bump(products_failed=1)
+                continue
+            if reference:
+                references.append(reference)
+        return references
+
+    def _store_product(
+        self, tracker: RunTracker, link: ProductLink, data: ProductData, page: FetchedPage, *, single: bool
+    ) -> str | None:
         if self._banned.covers_product(data):
             self._skip_banned(tracker, link.url, "product")
             return data.catalog_reference
         warnings = list(data.warnings)
-        if link.reference and data.catalog_reference and link.reference != data.catalog_reference:
+        # a page of several variants has no single reference to compare with the listing
+        if single and link.reference and data.catalog_reference and link.reference != data.catalog_reference:
             warnings.append(f"listing announced reference {link.reference}, page shows {data.catalog_reference}")
         with transaction(self.factory) as session:
             category = repo.find_category(session, self.competitor_id, data.category) if data.category else None
@@ -467,34 +491,45 @@ class CatalogSync:
                     warnings=[f"discovered, not synced in this run (reference {link.reference})"],
                 )
 
-    def _recently_synced(self, options: CatalogSyncOptions) -> dict[str, int]:
+    def _recently_synced(self, options: CatalogSyncOptions) -> dict[str, list[int]]:
         if not options.resume_within_hours or options.retry_failed_run_id is not None:
             return {}  # a retry refetches the failed pages whatever their last sync
         cutoff = utcnow() - timedelta(hours=options.resume_within_hours)
         with transaction(self.factory) as session:
             rows = session.execute(
-                select(Product.id, Product.catalog_reference, Product.url).where(
+                select(Product.id, Product.catalog_reference, Product.url, Product.extra).where(
                     Product.competitor_id == self.competitor_id,
                     Product.status == "active",
                     Product.details_updated_at >= cutoff,
                 )
             ).all()
-        recent: dict[str, int] = {}
-        for product_id, reference, url in rows:
-            if reference:
-                recent[f"ref:{reference}"] = product_id
-            recent[f"url:{url}"] = product_id
+        # The variants of one page share its URL, and a crash can store only some of them: a page is
+        # skipped only when every variant it recorded (``page_variants``, 1 when absent: a single
+        # product) is stored and recent. Otherwise it is fetched again and its missing variants stored.
+        pages: dict[str, list[Any]] = {}
+        for row in rows:
+            pages.setdefault(row.url, []).append(row)
+        recent: dict[str, list[int]] = {}
+        for url, page_rows in pages.items():
+            expected = max(int((row.extra or {}).get("page_variants", 1)) for row in page_rows)
+            if len(page_rows) < expected:
+                continue
+            product_ids = [row.id for row in page_rows]
+            recent[f"url:{url}"] = product_ids
+            for row in page_rows:
+                if row.catalog_reference:
+                    recent[f"ref:{row.catalog_reference}"] = product_ids
         return recent
 
     def _confirm_recent(
-        self, tracker: RunTracker, state: _CrawlState, key: str, link: ProductLink, product_id: int
+        self, tracker: RunTracker, state: _CrawlState, key: str, link: ProductLink, product_ids: list[int]
     ) -> None:
-        """Listed again and synced recently: count it as seen without fetching it again."""
+        """Listed again and synced recently: count it as seen without fetching it again (all its variants)."""
         state.processed_product_keys.add(key)
         with transaction(self.factory) as session:
             session.execute(
                 update(Product)
-                .where(Product.id == product_id)
+                .where(Product.id.in_(product_ids))
                 .values(last_seen_run_id=tracker.run_id, last_seen_at=utcnow(), status="active", missing_since=None)
             )
             tracker.add_item(
@@ -502,11 +537,11 @@ class CatalogSync:
                 item_type="product",
                 url=link.url,
                 status="skipped",
-                product_id=product_id,
+                product_id=product_ids[0],
                 warnings=["details synced recently (resume): not fetched again"],
             )
-        tracker.bump(products_seen=1)
-        tracker.stats["products_resumed"] = tracker.stats.get("products_resumed", 0) + 1
+        tracker.bump(products_seen=len(product_ids))
+        tracker.stats["products_resumed"] = tracker.stats.get("products_resumed", 0) + len(product_ids)
 
     def _skip_banned(self, tracker: RunTracker, url: str, item_type: str) -> None:
         tracker.add_item_tx(item_type=item_type, url=url, status="skipped", warnings=["in a banned category"])

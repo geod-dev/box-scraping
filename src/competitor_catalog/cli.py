@@ -55,7 +55,11 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--root-url", action="append", help="crawl only from this URL (repeatable; partial scope)")
     s.add_argument("--category", type=int, help="only this stored category (id) and its subtree (partial scope)")
     s.add_argument("--max-listing-pages", type=int, help="stop the listing crawl after N pages (partial scope)")
-    s.add_argument("--max-products", type=int, help="only sync the first N discovered products (partial scope)")
+    s.add_argument(
+        "--max-products",
+        type=int,
+        help="only sync the first N discovered product pages (partial scope; a page of several variants counts once)",
+    )
     s.add_argument("--skip-products", action="store_true", help="only crawl categories and product URLs")
     s.add_argument("--allow-mass-missing", action="store_true", help="bypass the missing-products safety threshold")
     s.add_argument(

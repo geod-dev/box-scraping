@@ -2,7 +2,8 @@
 
 Scrapes competitor e-shops (**Antalis France**, packaging sector, from its HTML; **Packdiscount
 France**, from its JSON API; **Cenpac France**, from its Intershop JSON navigation and its variant
-web pages) through the **Scrape.do** API and stores categories, products,
+web pages; **carton.fr**, from its HTML, where one product page holds several variants) through the
+**Scrape.do** API and stores categories, products,
 characteristics, images and an
 append-only price history in **PostgreSQL**.
 
@@ -27,7 +28,8 @@ otherwise, incremental reruns and obsolescence tracking when products change.
 Site findings (what is confirmed vs assumed) are in
 [`docs/antalis-observations.md`](docs/antalis-observations.md) and
 [`docs/packdiscount-observations.md`](docs/packdiscount-observations.md) and
-[`docs/cenpac-observations.md`](docs/cenpac-observations.md).
+[`docs/cenpac-observations.md`](docs/cenpac-observations.md) and
+[`docs/carton-observations.md`](docs/carton-observations.md).
 
 ---
 
@@ -113,8 +115,9 @@ uv run catalog-scraper catalog-sync --competitor antalis_fr --max-products 50   
 * Scope: only categories whose own breadcrumb contains a root are stored/followed, so the
   crawl stays inside `packaging-machines-emballage`.
 * `--root-url`, `--category`, `--max-products`, `--max-listing-pages`, `--skip-products` make the run
-  *partial scope*: such runs never flag anything as missing. Product URLs discovered but
-  not synced (`--skip-products`, `--max-products`) are still recorded as `skipped` run items,
+  *partial scope*: such runs never flag anything as missing. `--max-products` counts **product
+  pages**, not products: a page that holds several variants (carton.fr) counts once. Product URLs
+  discovered but not synced (`--skip-products`, `--max-products`) are still recorded as `skipped` run items,
   and `scrape_runs.stats` holds `product_links_discovered` / `duplicate_product_links_ignored`.
 * Robustness: every page/product is processed in isolation — a fetch error, block page,
   parse error or unexpected exception is recorded on the run item, makes the run `partial`,
@@ -150,7 +153,9 @@ uv run catalog-scraper price-refresh --competitor antalis_fr --no-update-details
 ```
 
 * Loads products from the database (never crawls categories), fetches their stored detail
-  URL, records the prices and appends observations linked to the run.
+  URL, records the prices and appends observations linked to the run. Products that share a URL
+  (several variants of one page, carton.fr) are grouped: the page is fetched **once** and each
+  product gets its own price observation. `--limit` counts products, not pages.
 * The fetched page is the full product page: descriptions / characteristics / images are
   re-parsed from it too (no extra request), unless `--no-update-details`. Use it to apply an
   adapter or attribute mapping change without a full catalog sync. A details parse error
@@ -235,6 +240,7 @@ src/competitor_catalog/
     html.py, urls.py lxml helpers (JSON-LD, canonical...), URL normalization
   adapters/antalis/ Antalis-specific parsing only (no I/O, no DB)
   adapters/cenpac/ Cenpac-specific parsing only: Intershop JSON navigation, variant web pages, prices
+  adapters/carton/ carton.fr-specific parsing only: plan and family pages, variants tables, prices
   db/              SQLAlchemy models, session helpers, repositories (no HTML knowledge)
   services/        orchestration: catalog_sync.py (A), price_refresh.py (B), runs.py (tracking,
                    progress/stop hooks), jobs.py (job rules, execution, progress), dispatcher.py
@@ -247,6 +253,7 @@ src/competitor_catalog/
 docs/api/                            API guide + openapi.json for client developers
 config/competitors/antalis_fr.yaml   competitor configuration (data, no code)
 config/competitors/cenpac_fr.yaml    Cenpac France configuration (data, no code)
+config/competitors/carton_fr.yaml    carton.fr configuration (data, no code)
 config/matching.yaml                 matching: reference catalog, weights, thresholds, taxonomy
 migrations/                          Alembic migrations
 tests/                               fixtures + unit, DB and live tests
@@ -280,6 +287,11 @@ Data flow: `service -> Fetcher.fetch(url) -> adapter.classify/parse_* -> core ty
 3. Save a few pages with `catalog-scraper fetch ... --out tests/fixtures/<name>/...` and
    write parser tests like `tests/test_antalis_parsers.py`.
 4. Run `catalog-scraper catalog-sync --competitor <key> --max-products 20`.
+
+A page that lists several products (a variants table, as on carton.fr) is handled by overriding
+`parse_products(page)` and `parse_price_pages(page)` (one item per variant, all on the same URL);
+the default of both calls `parse_product` / `parse_prices`, and `parse_product` must then raise
+`PageParseError` on such a page.
 
 No change to the engine, CLI or database is needed: the competitor row is created from the
 config on first use. `tests/toy_adapter.py` is a complete (JSON-based) second competitor
@@ -613,9 +625,11 @@ reruns only embed changed texts. Without a payment method Voyage drops to 3 RPM 
   waits for the rest. Antalis: 4 s (its `robots.txt` asks for `Crawl-delay: 10`; requests
   come from rotating Scrape.do IPs). Packdiscount: 0.5 s (no crawl delay), so its pace is
   the Scrape.do round trip. Cenpac: 3 s (no crawl delay; its WAF answered with a block page at
-  a fixed 1 s, retried through `options.block_page_markers`).
+  a fixed 1 s, retried through `options.block_page_markers`). carton.fr: 2 s (no crawl delay,
+  plain request, no WAF seen in about 130 requests).
 * `request_jitter_seconds` (float >= 0, default 0) randomizes each wait: interval +
-  uniform(-jitter, +jitter), clamped at 0. Cenpac: 1.0, so 2-4 s between starts. `--request-interval`
+  uniform(-jitter, +jitter), clamped at 0. Cenpac: 1.0, so 2-4 s between starts. carton.fr: 0.5, so
+  1.5-2.5 s. `--request-interval`
   can override the interval for a run; that run uses it as given, without jitter.
 * Scrape.do account limits (from `/info`): 50 concurrent requests; the engine uses 1.
 * Cost: ~1 credit per page. A full Antalis packaging crawl is ≈ (listing pages + product
@@ -692,6 +706,11 @@ uv run ruff check src tests
 * `tests/test_cenpac_parsers.py` – Cenpac parsing on saved responses and pages
   (`tests/fixtures/cenpac/`): URLs and scope, category and product-list paging, variant pages,
   price tiers (colis, MOQ, promo, unpriced), block pages.
+* `tests/test_carton_parsers.py` – carton.fr parsing on saved pages (`tests/fixtures/carton/`): plan
+  and family pages, product pages with their variants tables, cross-sell rows, two-table pages,
+  per-pack prices, tiers below the order step, URLs.
+* `tests/test_multi_variant_engine.py` – pages that hold several products (toy adapter): one fetch
+  for several variants, partial failure of one variant, resume, estimates.
 * `tests/test_block_pages.py` – block-page retry configured per competitor (`options.block_page_markers`).
 * `tests/test_scrapedo_client.py` – request format, retries, fatal errors, token redaction.
 * `tests/test_jobs_db.py` – worker jobs: one job per competitor (service and database),
@@ -747,6 +766,20 @@ See `docs/antalis-observations.md` for details.
   Colis-counted tiers are converted to sales units only when the colis size is known; the
   rules rest on the variant page template (see `docs/cenpac-observations.md`). Out-of-scope
   families listed by kept categories cost one request each.
+* carton.fr (details in `docs/carton-observations.md`):
+  * one product per **variant row** (`ref:<reference>`); the URL is the family page and is shared
+    by the variants, so the URL is not unique. `--max-products` and the price refresh `--limit`
+    do not mean the same thing: `--max-products` counts pages, `--limit` counts products;
+  * tiers below the order step are dropped with a warning (site script rule, 41 variants). Whether
+    a customer pays the first tier of the page or the rule's tier is **open** (`docs/carton-observations.md`,
+    section 11): it cannot be checked without a cart;
+  * resume: a page is skipped by `catalog-sync --resume-hours N` only when all its variants are
+    stored and were synced within N hours (the page's variant count is kept in `extra.page_variants`).
+    A crash between two variant transactions therefore no longer leaves variants unsaved: the page
+    is fetched again. Products stored before this change have no count and count as single products;
+  * products of banned categories are still requested (one credit each);
+  * `WORKER_COMPETITORS` does not include `carton_fr` by design: nothing runs by itself. Enable it
+    after the first manual sync and the matching review.
 * The API has a single shared key (no users/roles).
 * Product matching: thresholds and weights are initial values, calibrated on a small sample
   only; tune them with the human decisions. The keyword taxonomy (`product_types`,

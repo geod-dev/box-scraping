@@ -1,0 +1,1 @@
+{"URL":"https://www.carton.fr/xxx-inexistant/pr","StatusCode":502,"ErrorCode":90,"ErrorType":"ROTATION_FAILED","Message":["Request failed and not charged. Please try again."],"PossibleCauses":["Try super=true to route through residential/mobile proxies"],"Contact":"If this error keeps repeating and your success rate on this domain stays low over time, contact support@scrape.do"}
