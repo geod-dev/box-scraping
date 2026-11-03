@@ -58,9 +58,19 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument(
         "--max-products",
         type=int,
-        help="only sync the first N discovered product pages (partial scope; a page of several variants counts once)",
+        help=(
+            "only sync the first N discovered product pages (partial scope; a page of several variants counts once; "
+            "pages skipped by --resume-hours do not count)"
+        ),
     )
-    s.add_argument("--skip-products", action="store_true", help="only crawl categories and product URLs")
+    s.add_argument(
+        "--skip-products",
+        action="store_true",
+        help=(
+            "only crawl categories and product URLs; a product URL given as --root-url is still fetched once "
+            "(to classify it) but not synced"
+        ),
+    )
     s.add_argument("--allow-mass-missing", action="store_true", help="bypass the missing-products safety threshold")
     s.add_argument(
         "--resume-hours", type=float, help="do not refetch products whose details were synced less than N hours ago"

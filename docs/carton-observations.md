@@ -47,7 +47,9 @@ Legend: **[confirmed]** seen in the saved pages; **[assumption]** inferred, not 
   * price refresh: **74 requests** (one per product page, not one per variant), about 3 min;
   * recon (plan, all family pages needed, 74 product pages and the JS script): about 130 credits.
 * `--skip-products` crawls only the plan and the family pages: the run reports
-  `product_links_discovered` and no skipped items.
+  `product_links_discovered` and no skipped items. A product URL given as `--root-url` is still
+  fetched (one request): a root is read before it can be classified, and only then is it known to be
+  a product page, which `--skip-products` then drops.
 * `estimate_hints`: `listing_pages: 41`, `products: 74`.
 
 ## 3. Platform and URL types
@@ -275,21 +277,25 @@ Legend: **[confirmed]** seen in the saved pages; **[assumption]** inferred, not 
   `catalog-sync --resume-hours N` skips a product page whose products were synced less than N hours
   ago. All variants of a page share its URL, so a crash between two variant transactions could leave
   a page partly stored, and a resume used to skip it. Each stored variant now records the variant
-  count of its page (`extra.page_variants`), and a page is skipped on resume only when all its
-  variants are stored and recent; otherwise it is fetched again (one request). Products stored before
-  this change have no count and count as single products, so a page cut short by a crash before this
-  change is still skipped by a resume within N hours of the upgrade.
+  count of its page (`extra.page_variants`, written only for a page of several variants: absent means
+  one), and a page is skipped on resume only when all its variants are stored and recent; otherwise it
+  is fetched again (one request). This holds for a product page given as a root too (the crawl has
+  already fetched it, but it is not stored again), and the cost estimate counts partly stored pages as
+  to fetch. Products stored before this change have no count and count as single products, so a page
+  cut short by a crash before this change is still skipped by a resume within N hours of the upgrade.
 * **Price comparison** (**[open]**): the price position uses the lowest-quantity tier. For carton.fr
   that tier starts at the pack size (10 to 480 pieces), while Antalis's starts at its own minimum.
   No engine change is planned for this.
 * **Automatic schedule** (**[open]**): `WORKER_COMPETITORS` (default `antalis_fr`, set in Coolify)
   does not include `carton_fr` by design, so nothing runs by itself. The recommended step is a first
   manual sync, then a review of the matching, then adding it to the list.
-* **One unusable variant row fails its whole family page**: a variant with no usable price tier
-  raises `PageParseError` (`prices.py`) while the page is parsed, so `parse_products` returns nothing
-  and none of the page's variants is stored. The per-variant failure boundary of section 10 covers
-  storage errors, not parse errors. This is safe: the page counts as failed, the run is flagged
-  incomplete and nothing is marked missing. Fix the row's tiers in the parser to recover the page.
+* **One unusable variant row** (no usable price tier, `PageParseError` in `prices.py`) is skipped by
+  `parse_products` and `parse_price_pages`: its siblings are stored, and each carries the warning
+  `variant skipped, unusable row (...)`. The page fails (`PageParseError`) only when no variant is
+  usable. The skipped variant is not stored (nor refreshed) until its row is readable again.
+* **A failing root** of a multi-root run (for example several `--root-url`) is an item `failed` or
+  `not_found` and makes the run `partial`; the other roots are still crawled. The run is `failed` only
+  when no root could be read (the plan alone, in the default config).
 * **First manual full sync after deploy**: check it before anything runs by itself. Completeness
   (288 variants stored, 74 product pages and 40 family pages fetched, run complete), missing flagging
   (no product marked missing unless the run is complete) and parent links (each category's parent

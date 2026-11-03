@@ -225,10 +225,10 @@ def test_resume_after_a_crash_after_the_first_variant_stores_the_others(env, mon
     site = variant_site()
     original = CatalogSync._store_product
 
-    def store(self, tracker, link, data, page, *, single):
+    def store(self, tracker, link, data, page, **kwargs):
         if data.catalog_reference == "V2":
             raise SimulatedCrash(data.catalog_reference)
-        return original(self, tracker, link, data, page, single=single)
+        return original(self, tracker, link, data, page, **kwargs)
 
     monkeypatch.setattr(CatalogSync, "_store_product", store)
     with pytest.raises(SimulatedCrash):

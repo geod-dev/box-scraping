@@ -196,15 +196,14 @@ def estimate_job(
             recent = 0
             if options.get("resume_within_hours"):
                 cutoff = utcnow() - timedelta(hours=float(options["resume_within_hours"]))
-                recent = session.scalar(
-                    select(func.count(func.distinct(Product.url)))
-                    .select_from(Product)
-                    .where(
+                rows = session.execute(
+                    select(Product.url, Product.extra).where(
                         Product.competitor_id == competitor_id,
                         Product.status == "active",
                         Product.details_updated_at >= cutoff,
                     )
-                )
+                ).all()
+                recent = len(repo.complete_pages(rows))  # a partly stored page is fetched again
             products = known - recent
             basis = f"{known} active product pages in database" + (
                 f", {recent} synced recently (skipped)" if recent else ""

@@ -129,18 +129,37 @@ class CartonAdapter(CompetitorAdapter):
     def parse_products(self, page: FetchedPage) -> list[ProductData]:
         family, url = self._family_page(page)
         crumbs = self._breadcrumb(family, page)
-        return [self._variant(family, url, crumbs, row) for row in family.rows]
+        variants: list[ProductData] = []
+        skipped: list[str] = []
+        first_error: PageParseError | None = None
+        for row in family.rows:
+            # one unusable row (no usable price tier...) must not take its siblings down
+            try:
+                variants.append(self._variant(family, url, crumbs, row))
+            except PageParseError as exc:
+                first_error = first_error or exc
+                skipped.append(str(exc))
+        if not variants:
+            raise first_error or PageParseError("page shows no variant row", url=page.requested_url)
+        for message in skipped:
+            for variant in variants:
+                variant.warnings.append(f"variant skipped, unusable row ({message})")
+        return variants
 
     def parse_price_pages(self, page: FetchedPage) -> list[ProductPricePage]:
         family, url = self._family_page(page)
-        return [
-            ProductPricePage(
-                url=url,
-                catalog_reference=row.ref,
-                prices=price_snapshot(row, self.config.default_currency),
-            )
-            for row in family.rows
-        ]
+        pages: list[ProductPricePage] = []
+        first_error: PageParseError | None = None
+        for row in family.rows:
+            try:  # an unusable row is left out: its siblings are still refreshed
+                prices = price_snapshot(row, self.config.default_currency)
+            except PageParseError as exc:
+                first_error = first_error or exc
+                continue
+            pages.append(ProductPricePage(url=url, catalog_reference=row.ref, prices=prices))
+        if not pages:
+            raise first_error or PageParseError("page shows no variant row", url=page.requested_url)
+        return pages
 
     # ------------------------------------------------------------------ listings
     def _plan(self, page: FetchedPage, doc: HtmlElement) -> ListingPage:

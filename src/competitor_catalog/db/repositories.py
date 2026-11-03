@@ -440,7 +440,10 @@ def upsert_product(
             "external_id": data.category.external_id,
             "name": data.category.name,
         }
-    product.extra = {**(product.extra or {}), **{k: v for k, v in observed_extra.items() if v is not None}}
+    merged = {**(product.extra or {}), **{k: v for k, v in observed_extra.items() if v is not None}}
+    if "page_variants" not in observed_extra:
+        merged.pop("page_variants", None)  # a page that now holds one variant: absent means 1
+    product.extra = merged
     if mark_seen or created:
         product.status = "active"
         product.missing_since = None
@@ -694,3 +697,18 @@ def recent_runs(session: Session, competitor_id: int | None = None, limit: int =
     if competitor_id is not None:
         stmt = stmt.where(ScrapeRun.competitor_id == competitor_id)
     return session.scalars(stmt)
+
+
+def complete_pages(rows: Iterable[Any]) -> dict[str, list[Any]]:
+    """Rows (with ``url`` and ``extra``) grouped by page URL, keeping the pages whose variants are all stored.
+
+    The variants of one page share its URL, and a crash can store only some of them: a page counts only when
+    every variant it recorded (``extra['page_variants']``, 1 when absent: a single product) is there."""
+    pages: dict[str, list[Any]] = {}
+    for row in rows:
+        pages.setdefault(row.url, []).append(row)
+    return {
+        url: page_rows
+        for url, page_rows in pages.items()
+        if len(page_rows) >= max(int((row.extra or {}).get("page_variants", 1)) for row in page_rows)
+    }

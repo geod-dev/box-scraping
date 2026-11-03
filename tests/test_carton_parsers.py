@@ -645,3 +645,39 @@ def test_variants_table_without_rows_is_a_parse_error(adapter):
     html = tostring(doc, encoding="unicode")
     with pytest.raises(PageParseError):
         adapter.parse_products(make_page(html, PRODUCT_URLS["product_couverture_single_variant.html"]))
+
+
+# ---------------------------------------------------------------- one unusable row
+def _pouches_with_unusable_row(rows: int = 1) -> str:
+    """The pochettes page where the first ``rows`` data-tarifs are empty: those variants have no price tier."""
+    return re.sub(
+        r'data-tarifs="[^"]*"',
+        'data-tarifs="[]"',
+        fixture_text("carton/product_pochettes_price_per_box.html"),
+        count=rows,
+    )
+
+
+def test_one_unusable_variant_row_is_skipped_and_flagged_without_failing_its_siblings(adapter):
+    url = PRODUCT_URLS["product_pochettes_price_per_box.html"]
+    healthy = by_ref(adapter.parse_products(product("product_pochettes_price_per_box.html")))
+
+    products = adapter.parse_products(make_page(_pouches_with_unusable_row(), url))
+
+    assert [p.catalog_reference for p in products] == ["LPS2216T", "LPS1612D", "LPS2216D"]
+    assert all(tiers(p) == tiers(healthy[p.catalog_reference]) for p in products)
+    assert all(any("LPS1612T" in w and "no usable price tier" in w for w in p.warnings) for p in products)
+    assert not any("variant skipped" in w for w in healthy["LPS1612T"].warnings)
+    # the price refresh isolates the row the same way
+    pages = adapter.parse_price_pages(make_page(_pouches_with_unusable_row(), url))
+    assert [p.catalog_reference for p in pages] == ["LPS2216T", "LPS1612D", "LPS2216D"]
+
+
+def test_a_family_page_without_any_usable_variant_row_is_still_an_error(adapter):
+    url = PRODUCT_URLS["product_pochettes_price_per_box.html"]
+    html = _pouches_with_unusable_row(rows=4)
+
+    with pytest.raises(PageParseError, match="no usable price tier"):
+        adapter.parse_products(make_page(html, url))
+    with pytest.raises(PageParseError, match="no usable price tier"):
+        adapter.parse_price_pages(make_page(html, url))

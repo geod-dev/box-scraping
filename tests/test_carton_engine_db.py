@@ -355,10 +355,10 @@ class SimulatedCrash(BaseException):
 def _crash_before_variant(monkeypatch, reference: str) -> None:
     original = CatalogSync._store_product
 
-    def store(self, tracker, link, data, page, *, single):
+    def store(self, tracker, link, data, page, **kwargs):
         if data.catalog_reference == reference:
             raise SimulatedCrash(reference)
-        return original(self, tracker, link, data, page, single=single)
+        return original(self, tracker, link, data, page, **kwargs)
 
     monkeypatch.setattr(CatalogSync, "_store_product", store)
 
@@ -397,3 +397,57 @@ def test_a_plain_sync_after_the_crash_stores_the_unsaved_variants(carton, monkey
     assert result.status == "succeeded"
     assert set(_rows(carton)) == set(PALETTISABLE_REFS)
     assert result.counters["products_created"] == 6 and result.counters["products_updated"] == 2
+
+
+# --------------------------------------------------------------------------- roots, resume of root pages
+def _warnings(env, run_id: int) -> list[str]:
+    with transaction(env.factory) as s:
+        rows = s.scalars(select(ScrapeRunItem).where(ScrapeRunItem.scrape_run_id == run_id)).all()
+        return [w for item in rows for w in (item.warnings or [])]
+
+
+def test_an_unreadable_secondary_root_makes_the_run_partial_without_losing_the_other_roots(carton):
+    missing = f"{BASE}/xxx-inexistant/pr"
+
+    result, _ = _sync(carton, _site(), root_urls=[LAMES, missing, CUTTER_A_LAME])
+
+    assert result.status == "partial"
+    assert ("listing_page", missing, "not_found") in _items(carton, result.run_id)
+    assert {"DUL1810", "DUL1910", "DUR18"} <= set(_rows(carton))
+
+
+def test_a_run_whose_every_root_is_unreadable_fails(carton):
+    result, _ = _sync(carton, _site(), root_urls=[f"{BASE}/xxx-inexistant/pr", f"{BASE}/yyy-inexistant/pr"])
+
+    assert result.status == "failed"
+    assert _count(carton, Product) == 0
+
+
+def test_resume_skips_a_root_product_page_whose_variants_are_all_recent(carton):
+    first, _ = _sync(carton, _site(), root_urls=[LAMES])
+    assert first.status == "succeeded" and _count(carton, Product) == 2
+    observations = _observation_count(carton)
+
+    second, fetcher = _sync(carton, _site(), root_urls=[LAMES], resume_within_hours=48)
+
+    assert second.status == "succeeded"
+    assert second.counters["products_seen"] == 2 and second.counters["products_created"] == 0
+    assert _observation_count(carton) == observations  # not captured again
+    assert ("product", LAMES, "skipped") in _items(carton, second.run_id)
+
+
+def test_the_missing_category_warning_is_given_once_per_page(carton):
+    result, _ = _sync(carton, _site(), root_urls=[LAMES])  # the family category was not crawled
+
+    assert result.counters["products_seen"] == 2
+    assert sum("not found in database" in w for w in _warnings(carton, result.run_id)) == 1
+
+
+def test_page_variants_is_only_stored_for_a_multi_variant_page(carton):
+    _sync(carton, _site(), root_urls=[LAMES, PRODUCTS["product_papier_de_soie_unavailable.html"]])
+
+    with transaction(carton.factory) as s:
+        extra = {p.catalog_reference: p.extra for p in s.scalars(select(Product))}
+    assert extra["DUL1810"]["page_variants"] == 2
+    single = next(e for ref, e in extra.items() if not ref.startswith("DU"))
+    assert "page_variants" not in single

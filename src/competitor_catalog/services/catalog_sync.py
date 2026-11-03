@@ -222,21 +222,30 @@ class CatalogSync:
             url = queue.popleft()
             pages += 1
             is_root = url in state.roots
-            critical = is_root and state.critical_roots
             read = False
             try:
-                read = self._process_listing(tracker, state, url, is_root, queue, queued, critical=critical)
+                read = self._process_listing(tracker, state, url, is_root, queue, queued)
             except FatalFetchError:
                 raise
             except Exception as exc:  # one broken page must not kill a multi-hour crawl
                 log.exception("unexpected error on listing page %s", url)
-                self._page_failed(tracker, state, url, exc, critical=critical)
+                self._page_failed(tracker, state, url, exc)
+            if is_root:
+                state.roots_attempted += 1
+                state.roots_read += int(read)
             if not read:
                 # Some category lists are only partly known: stored listings are not pruned.
                 state.listings_complete = False
             tracker.flush(_credits(self.fetcher))
             self.observer.progress("crawl_listings", pages, None, pending=len(queue))
         self.observer.progress("crawl_listings", pages, pages)
+        # One unreadable root leaves the run partial (the other roots are still worth crawling); the run
+        # is only lost when no root could be read at all.
+        if state.critical_roots and state.roots_attempted and not state.roots_read:
+            raise FatalFetchError(
+                f"no crawl root could be read ({'; '.join(state.incomplete_reasons[:3])})",
+                url=next(iter(state.roots)),
+            )
 
         for owner, (expected, found) in state.expected_counts().items():
             if expected is not None and found < expected:
@@ -253,11 +262,9 @@ class CatalogSync:
         is_root: bool,
         queue: deque[str],
         queued: set[str],
-        *,
-        critical: bool,
     ) -> bool:
         """False when the page could not be read (fetch or parse failure)."""
-        page = self._fetch(tracker, url, "listing_page", state, critical=critical)
+        page = self._fetch(tracker, url, "listing_page", state)
         if page is None:
             return False
         try:
@@ -269,7 +276,7 @@ class CatalogSync:
                 return True
             listing = self.adapter.parse_listing(page)
         except PageError as exc:
-            self._page_failed(tracker, state, url, exc, critical=critical)
+            self._page_failed(tracker, state, url, exc)
             return False
 
         category = listing.category
@@ -364,11 +371,7 @@ class CatalogSync:
         links = sorted(state.product_links.items(), key=lambda kv: kv[0] not in state.prefetched)
         processed_refs: set[str] = set()
         recent = self._recently_synced(options)
-        to_fetch = sum(
-            1
-            for key, link in links
-            if key in state.prefetched or not (recent.get(f"ref:{link.reference}") or recent.get(f"url:{link.url}"))
-        )
+        to_fetch = sum(1 for _, link in links if not self._recent_ids(recent, link))
         if options.max_products is not None:
             to_fetch = min(to_fetch, options.max_products)
         processed = 0
@@ -377,8 +380,10 @@ class CatalogSync:
             self.observer.check_stop()
             if link.reference and link.reference in processed_refs:
                 continue
-            recent_ids = recent.get(f"ref:{link.reference}") or recent.get(f"url:{link.url}")
-            if recent_ids and key not in state.prefetched:
+            recent_ids = self._recent_ids(recent, link)
+            if recent_ids:
+                # also a root product page the crawl already fetched: its variants are all stored and recent
+                state.prefetched.pop(key, None)
                 self._confirm_recent(tracker, state, key, link, recent_ids)
                 continue
             if options.max_products is not None and processed >= options.max_products:
@@ -413,14 +418,19 @@ class CatalogSync:
             self._page_failed(tracker, state, link.url, exc, item_type="product")
             tracker.bump(products_failed=1)
             return []
-        # the variant count of the page: a resume only trusts a page whose variants are all stored
-        for data in items:
-            data.extra["page_variants"] = len(items)
+        # the variant count of a multi-variant page: a resume only trusts a page whose variants are all
+        # stored (absent = a single product)
+        if len(items) > 1:
+            for data in items:
+                data.extra["page_variants"] = len(items)
         references: list[str] = []
+        missing_categories: set[str] = set()  # the "category not found" warning is given once per page
         for data in items:
             # one transaction and one failure boundary per variant: a broken row keeps its siblings
             try:
-                reference = self._store_product(tracker, link, data, page, single=len(items) == 1)
+                reference = self._store_product(
+                    tracker, link, data, page, single=len(items) == 1, missing_categories=missing_categories
+                )
             except FatalFetchError:
                 raise
             except Exception as exc:  # isolate unexpected errors (DB constraint, parser bug...)
@@ -433,7 +443,14 @@ class CatalogSync:
         return references
 
     def _store_product(
-        self, tracker: RunTracker, link: ProductLink, data: ProductData, page: FetchedPage, *, single: bool
+        self,
+        tracker: RunTracker,
+        link: ProductLink,
+        data: ProductData,
+        page: FetchedPage,
+        *,
+        single: bool,
+        missing_categories: set[str] | None = None,
     ) -> str | None:
         if self._banned.covers_product(data):
             self._skip_banned(tracker, link.url, "product")
@@ -444,7 +461,9 @@ class CatalogSync:
             warnings.append(f"listing announced reference {link.reference}, page shows {data.catalog_reference}")
         with transaction(self.factory) as session:
             category = repo.find_category(session, self.competitor_id, data.category) if data.category else None
-            if data.category and category is None:
+            if data.category and category is None and data.category.url not in (missing_categories or ()):
+                if missing_categories is not None:
+                    missing_categories.add(data.category.url)
                 warnings.append(f"category {data.category.url} not found in database")
             product, created = repo.upsert_product(
                 session,
@@ -503,23 +522,19 @@ class CatalogSync:
                     Product.details_updated_at >= cutoff,
                 )
             ).all()
-        # The variants of one page share its URL, and a crash can store only some of them: a page is
-        # skipped only when every variant it recorded (``page_variants``, 1 when absent: a single
-        # product) is stored and recent. Otherwise it is fetched again and its missing variants stored.
-        pages: dict[str, list[Any]] = {}
-        for row in rows:
-            pages.setdefault(row.url, []).append(row)
+        # a page is skipped only when every variant it recorded is stored and recent (see complete_pages)
         recent: dict[str, list[int]] = {}
-        for url, page_rows in pages.items():
-            expected = max(int((row.extra or {}).get("page_variants", 1)) for row in page_rows)
-            if len(page_rows) < expected:
-                continue
+        for url, page_rows in repo.complete_pages(rows).items():
             product_ids = [row.id for row in page_rows]
             recent[f"url:{url}"] = product_ids
             for row in page_rows:
                 if row.catalog_reference:
                     recent[f"ref:{row.catalog_reference}"] = product_ids
         return recent
+
+    @staticmethod
+    def _recent_ids(recent: dict[str, list[int]], link: ProductLink) -> list[int] | None:
+        return recent.get(f"ref:{link.reference}") or recent.get(f"url:{link.url}") or None
 
     def _confirm_recent(
         self, tracker: RunTracker, state: _CrawlState, key: str, link: ProductLink, product_ids: list[int]
@@ -583,9 +598,7 @@ class CatalogSync:
             log.exception("could not cache listing page %s", page.requested_url)
 
     # ------------------------------------------------------------------ helpers
-    def _fetch(
-        self, tracker: RunTracker, url: str, item_type: str, state: _CrawlState, *, critical: bool = False
-    ) -> FetchedPage | None:
+    def _fetch(self, tracker: RunTracker, url: str, item_type: str, state: _CrawlState) -> FetchedPage | None:
         if item_type == "listing_page" and url in self._replayable:
             page = self._replay(tracker, url)
             if page is not None:
@@ -603,9 +616,6 @@ class CatalogSync:
             tracker.add_item_tx(
                 item_type=item_type, url=url, status="not_found", error=exc, http_status=exc.status_code
             )
-            if critical:
-                state.incomplete(f"root {url} not found")
-                raise FatalFetchError(f"crawl root {url} returned {exc.status_code}", url=url) from exc
             # A link present in the navigation leads nowhere: the catalog view is inconsistent,
             # so nothing can be concluded about products that were not seen.
             state.incomplete(f"{item_type} {url} not found ({exc.status_code})")
@@ -614,8 +624,6 @@ class CatalogSync:
             tracker.bump(pages_failed=1)
             tracker.add_item_tx(item_type=item_type, url=url, status="failed", error=exc, http_status=exc.status_code)
             state.incomplete(f"fetch failed for {url}: {exc}")
-            if critical:
-                raise FatalFetchError(f"crawl root {url} could not be fetched: {exc}", url=url) from exc
             return None
 
     def _page_failed(
@@ -625,15 +633,12 @@ class CatalogSync:
         url: str,
         exc: Exception,
         *,
-        critical: bool = False,
         item_type: str = "listing_page",
     ) -> None:
         log.warning("cannot use %s: %s", url, exc)
         tracker.bump(pages_failed=1)
         tracker.add_item_tx(item_type=item_type, url=url, status="failed", error=exc)
         state.incomplete(f"{type(exc).__name__} on {url}: {exc}")
-        if critical:
-            raise FatalFetchError(f"crawl root {url} is not a usable page: {exc}", url=url) from exc
 
     def _mark_missing(self, tracker: RunTracker, run_id: int, options: CatalogSyncOptions, state: _CrawlState) -> None:
         with transaction(self.factory) as session:
@@ -653,7 +658,9 @@ class CatalogSync:
 class _CrawlState:
     def __init__(self, roots: list[str], *, critical_roots: bool = True):
         self.roots = set(roots)
-        self.critical_roots = critical_roots  # a failing root aborts the run
+        self.critical_roots = critical_roots  # the run is lost when no root at all can be read
+        self.roots_attempted = 0
+        self.roots_read = 0
         self.scoped = False  # not the configured roots: also crawl the adapter's scoped_child_urls
         self.root_canonicals: set[str] = set(roots)
         self.category_urls: list[str] = []

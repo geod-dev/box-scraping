@@ -121,7 +121,8 @@ uv run catalog-scraper catalog-sync --competitor antalis_fr --max-products 50   
   and `scrape_runs.stats` holds `product_links_discovered` / `duplicate_product_links_ignored`.
 * Robustness: every page/product is processed in isolation — a fetch error, block page,
   parse error or unexpected exception is recorded on the run item, makes the run `partial`,
-  and the crawl continues. Only a fatal Scrape.do error (401: credits/token) stops the run.
+  and the crawl continues. Only a fatal Scrape.do error (401: credits/token) or a run where no
+  crawl root at all could be read stops the run; one unreadable root among several only makes it `partial`.
   A listing that 404s, a category page without breadcrumb (scope undecidable) or a family
   whose announced item count is not reached also make the run `partial`.
 * A crawl that does not start from the configured roots (`--root-url`, `--category`, retry)
@@ -767,7 +768,8 @@ See `docs/antalis-observations.md` for details.
   rules rest on the variant page template (see `docs/cenpac-observations.md`). Out-of-scope
   families listed by kept categories cost one request each.
 * carton.fr (details in `docs/carton-observations.md`):
-  * one product per **variant row** (`ref:<reference>`); the URL is the family page and is shared
+  * one product per **variant row** (an unusable row is skipped with a warning on its siblings;
+    the page fails only when no row is usable) (`ref:<reference>`); the URL is the family page and is shared
     by the variants, so the URL is not unique. `--max-products` and the price refresh `--limit`
     do not mean the same thing: `--max-products` counts pages, `--limit` counts products;
   * tiers below the order step are dropped with a warning (site script rule, 41 variants). Whether
