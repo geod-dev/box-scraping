@@ -12,7 +12,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 T = TypeVar("T")
 
-JobTask = Literal["catalog_sync", "price_refresh", "matching"]
+JobTask = Literal["catalog_sync", "price_refresh", "matching", "api_price_refresh"]
 JobStatus = Literal["queued", "running", "paused", "succeeded", "partial", "failed", "cancelled", "interrupted"]
 WorkerState = Literal["idle", "queued", "running", "pausing", "paused", "resuming", "stopping"]
 LifecycleStatus = Literal["active", "missing"]
@@ -41,6 +41,8 @@ TaskRefusal = Literal[
     "reference_missing",
     "matching_not_configured",
     "reference_catalog_required",
+    "api_pricing_unsupported",
+    "api_pricing_not_configured",
 ]
 RunOperation = Literal["catalog_discovery", "price_refresh"]
 RunStatus = Literal["running", "succeeded", "partial", "failed", "aborted"]
@@ -126,6 +128,26 @@ class PriceRefreshJobIn(BaseModel):
     options: PriceRefreshOptionsIn = Field(default_factory=PriceRefreshOptionsIn)
 
 
+class ApiPriceRefreshOptionsIn(BaseModel):
+    """Options of an API price refresh (competitors with a pricing API: Antalis). Leave everything
+    empty to price every active product."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    category: str | None = Field(None, description="category id, external id or URL (whole subtree)")
+    references: list[str] = Field(default_factory=list, description="only these catalog references")
+    skip_fresh_hours: float | None = Field(
+        None, ge=0, description="skip products priced by the API less than N hours ago"
+    )
+    include_missing: bool = Field(False, description="also price products flagged missing")
+    limit: int | None = Field(None, ge=1)
+
+
+class ApiPriceRefreshJobIn(BaseModel):
+    task: Literal["api_price_refresh"]
+    options: ApiPriceRefreshOptionsIn = Field(default_factory=ApiPriceRefreshOptionsIn)
+
+
 class MatchingOptionsIn(BaseModel):
     """Options of a matching run against the reference catalog (Antalis)."""
 
@@ -154,7 +176,9 @@ class MatchingJobIn(BaseModel):
     options: MatchingOptionsIn = Field(default_factory=MatchingOptionsIn)
 
 
-JobIn = Annotated[CatalogSyncJobIn | PriceRefreshJobIn | MatchingJobIn, Field(discriminator="task")]
+JobIn = Annotated[
+    CatalogSyncJobIn | PriceRefreshJobIn | MatchingJobIn | ApiPriceRefreshJobIn, Field(discriminator="task")
+]
 
 
 class EstimateOut(BaseModel):
@@ -524,6 +548,33 @@ class PriceSummary(BaseModel):
     displayed: bool = Field(description="false when the site shows no price (value from structured data)")
 
 
+class ApiPriceOut(Orm):
+    """A price answered by the competitor's pricing API (Antalis: the price of our customer
+    account, which can differ from the public web price). ``error_code`` set = the API refused
+    the line (unknown product, unknown unit...) and ``unit_price`` is null."""
+
+    id: int
+    product_id: int
+    job_id: int | None
+    observed_at: datetime
+    source: str
+    requested_unit: str | None = Field(description="order unit sent (null = the product's sales unit)")
+    requested_quantity: Decimal | None
+    unit_price: Decimal | None = Field(description="excl. VAT, for price_quantity price_unit")
+    price_quantity: Decimal | None = Field(description="e.g. 1000 when the price is per 1000 sheets")
+    price_unit: str | None = Field(description="Antalis unit code: ST (piece), ZSH (sheet), ROL, KAR, ZBX...")
+    currency: str | None
+    line_amount: Decimal | None = Field(description="total excl. VAT of the requested quantity")
+    line_vat: Decimal | None
+    line_total: Decimal | None = Field(description="total incl. VAT of the requested quantity")
+    discount_percent: Decimal | None = Field(description="discount applied to the list price")
+    available: str | None = Field(description="Y, N or P (partial) for the requested quantity")
+    price_valid_until: datetime | None
+    error_code: str | None
+    error_message: str | None
+    details: dict[str, Any]
+
+
 class PriceTrend(BaseModel):
     """Last change of the "from" price (first tier) between two captures with the same currency,
     unit basis and tax mode."""
@@ -562,6 +613,9 @@ class ProductListItem(ProductOut):
     images: list[Any] | None
     latest_price: PriceSummary | None
     price_trend: PriceTrend | None = Field(description="last change of the from price; null if it never changed")
+    api_price: ApiPriceOut | None = Field(
+        None, description="latest answer of the competitor's pricing API (Antalis customer price); null if never asked"
+    )
 
 
 class MatchBriefOut(BaseModel):

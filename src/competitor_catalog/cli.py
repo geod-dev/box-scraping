@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from decimal import Decimal
 from pathlib import Path
@@ -30,6 +31,7 @@ def main(argv: list[str] | None = None) -> int:
     settings = load_settings()
     register_secret(settings.scrapedo_api_key)
     register_secret(settings.voyage_api_key)
+    register_secret(os.environ.get("ANTALIS_API_PASSWORD"))
     configure_logging(args.log_level or settings.log_level)
     return int(args.func(args, settings) or 0)
 
@@ -49,6 +51,25 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--competitor", default="antalis_fr")
     s.add_argument("--url", help="URL to fetch (default: first root URL of the competitor)")
     s.set_defaults(func=cmd_scrapedo_check)
+
+    s = sub.add_parser(
+        "antalis-api-check", help="ask the Antalis pricing API the price of a few products (nothing stored)"
+    )
+    s.add_argument("reference", nargs="+", help="Antalis product number (e-shop SKU), e.g. 402704")
+    s.add_argument("--unit", default="", help="order unit sent for every line (default: empty = sales unit)")
+    s.add_argument("--quantity", type=Decimal, default=Decimal(1))
+    s.add_argument("--url", help="endpoint (default: ANTALIS_API_URL, else options.api_pricing.url of antalis_fr)")
+    s.add_argument("--raw", action="store_true", help="also print the raw SOAP answer")
+    s.set_defaults(func=cmd_antalis_api_check)
+
+    s = sub.add_parser("api-price-refresh", help="OPERATION C: store the customer prices of the pricing API")
+    s.add_argument("--competitor", default="antalis_fr")
+    s.add_argument("--category", help="category id, external id or URL (whole subtree)")
+    s.add_argument("--product", action="append", default=[], help="catalog reference (repeatable)")
+    s.add_argument("--skip-fresh-hours", type=float)
+    s.add_argument("--include-missing", action="store_true")
+    s.add_argument("--limit", type=int)
+    s.set_defaults(func=cmd_api_price_refresh)
 
     s = sub.add_parser("catalog-sync", help="OPERATION A: discover categories/products and sync details + prices")
     s.add_argument("--competitor", required=True)
@@ -197,6 +218,80 @@ def cmd_scrapedo_check(args: argparse.Namespace, settings: Any) -> int:
             )
         )
     return 0
+
+
+def cmd_antalis_api_check(args: argparse.Namespace, settings: Any) -> int:
+    import httpx
+
+    from competitor_catalog.antalis_api import AntalisApiCredentials, EnquiryLine, build_envelope, parse_response
+    from competitor_catalog.services.api_price_refresh import pricing_config
+
+    config = load_competitor_config(settings.competitor_config_dir, "antalis_fr")
+    creds = AntalisApiCredentials.from_env(default_url=args.url or pricing_config(config).url)
+    if creds is None:
+        print("ANTALIS_API_USER / ANTALIS_API_PASSWORD are not set (see .env.example)")
+        return 1
+    if args.url:
+        creds = AntalisApiCredentials(creds.user, creds.password, creds.customer_id, args.url)
+    print(f"user {creds.user}, customer {creds.customer_id}, endpoint {creds.url}")
+    lines = [EnquiryLine(ref, args.unit, args.quantity) for ref in args.reference]
+    try:
+        response = httpx.post(
+            creds.url,
+            content=build_envelope(creds, lines),
+            auth=(creds.user, creds.password),
+            headers={"Content-Type": "text/xml; charset=utf-8", "SOAPAction": '""'},
+            timeout=httpx.Timeout(120, connect=15),
+        )
+    except httpx.HTTPError as exc:
+        print(f"no answer: {type(exc).__name__}: {exc or 'no detail'}")
+        if isinstance(exc, httpx.ConnectTimeout):
+            print("the host does not accept the connection: Antalis probably only allows known IP addresses")
+        return 2
+    print(f"HTTP {response.status_code}")
+    if args.raw or response.status_code >= 400:
+        print(response.text)
+    if response.status_code >= 400 and b"Fault" not in response.content:
+        return 2
+    result = parse_response(response.content)
+    print(f"currency {result.currency}, header error {result.error_id}")
+    for line in result.lines:
+        price = f"{_n(line.unit_price)} / {_n(line.price_qty)} {line.price_unit}" if line.ok else "-"
+        print(
+            f"  {line.line_nr:>3} {line.product_id:<10} unit={line.order_unit or '':<4} qty={_n(line.quantity):<6} "
+            f"price={price:<22} discount={_n(line.discount)}% available={line.available} "
+            f"error={line.error_id}{' (' + line.error_label + ')' if line.error_label else ''}"
+        )
+    return 0
+
+
+def cmd_api_price_refresh(args: argparse.Namespace, settings: Any) -> int:
+    from competitor_catalog.services.api_price_refresh import (
+        ApiPriceRefresh,
+        ApiPriceRefreshOptions,
+        make_client,
+        pricing_config,
+    )
+
+    ctx = build_context(settings, args.competitor)
+    pricing = pricing_config(ctx.config)
+    if not pricing.enabled:
+        print(f"{args.competitor} has no pricing API (options.api_pricing)")
+        return 1
+    options = ApiPriceRefreshOptions(
+        category=args.category,
+        references=args.product,
+        skip_fresh_hours=args.skip_fresh_hours,
+        include_missing=args.include_missing,
+        limit=args.limit,
+    )
+    client = make_client(pricing)
+    try:
+        result = ApiPriceRefresh(ctx.factory, ctx.competitor_id, client.enquire, pricing).run(options)
+    finally:
+        client.close()
+    print(json.dumps({"status": result.status, "error": result.error, **result.counters}, indent=2))
+    return 0 if result.status == "succeeded" else 2
 
 
 def cmd_catalog_sync(args: argparse.Namespace, settings: Any) -> int:

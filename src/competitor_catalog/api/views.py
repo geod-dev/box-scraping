@@ -24,6 +24,7 @@ from competitor_catalog.db.models import (
     WorkerJob,
 )
 from competitor_catalog.matching.service import MatchingRuntime
+from competitor_catalog.services import api_price_refresh as api_pricing
 from competitor_catalog.services import jobs as job_service
 from competitor_catalog.services.estimates import estimate_job
 
@@ -164,6 +165,8 @@ def competitor_detail(
         for task in job_service.TASKS:
             if task == "matching" and (matching is None or competitor.key == matching.config.reference_competitor):
                 continue
+            if task == "api_price_refresh" and not api_pricing.supports_api_pricing(config):
+                continue
             options = job_service.normalize_options(task, {})
             estimates[task] = schemas.EstimateOut(
                 **estimate_job(
@@ -175,6 +178,14 @@ def competitor_detail(
 
 
 # --------------------------------------------------------------------------- prices
+
+
+def api_prices(session: Session, product_ids: list[int]) -> dict[int, schemas.ApiPriceOut]:
+    """Latest pricing API answer of each product (Antalis customer price)."""
+    return {
+        product_id: schemas.ApiPriceOut.model_validate(row)
+        for product_id, row in api_pricing.latest_api_prices(session, product_ids).items()
+    }
 
 
 def price_summaries(session: Session, product_ids: list[int]) -> dict[int, schemas.PriceSummary]:

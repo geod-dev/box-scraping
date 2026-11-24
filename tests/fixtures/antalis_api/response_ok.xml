@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Built from the WSDL of "AntalisStockAndPriceEnquiry V1.5" (RPC/encoded); not a captured answer:
+     the endpoint is not reachable from the development workstation. Line 1: priced per 1000 sheets
+     with availability and an additional price; line 2: unknown order unit; line 3: unknown product. -->
+<SOAP-ENV:Envelope xmlns:SOAP-ENV="http://schemas.xmlsoap.org/soap/envelope/" xmlns:SOAP-ENC="http://schemas.xmlsoap.org/soap/encoding/" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <SOAP-ENV:Body SOAP-ENV:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
+    <ser-root:stockPriceCheckResponse xmlns:ser-root="urn:Services.customerStockAndPriceService.customerStockAndPricePortType.customerStockAndPricePortType">
+      <stockPriceOutput xsi:type="ns0:InputParameters" xmlns:ns0="urn:Services.customerStockAndPriceService.Classes">
+        <enquiryType xsi:type="xsd:string">S+P</enquiryType>
+        <customerID xsi:type="xsd:string">1469349</customerID>
+        <AntalisDeliveryAddressID xsi:type="xsd:string">1469349</AntalisDeliveryAddressID>
+        <orderType xsi:type="xsd:string">N</orderType>
+        <currency xsi:type="xsd:string">EUR</currency>
+        <errorID xsi:type="xsd:string">0000</errorID>
+        <detailRow xsi:type="SOAP-ENC:Array" SOAP-ENC:arrayType="ns0:OutputDetailRow[3]">
+          <item xsi:type="ns0:OutputDetailRow">
+            <lineNr xsi:type="xsd:integer">1</lineNr>
+            <productID xsi:type="xsd:string">385709</productID>
+            <orderUnit xsi:type="xsd:string">ZSH</orderUnit>
+            <quantity xsi:type="xsd:float">2500</quantity>
+            <unitPrice xsi:type="xsd:float">92.35</unitPrice>
+            <priceQty xsi:type="xsd:float">1000</priceQty>
+            <priceUnit xsi:type="xsd:string">ZSH</priceUnit>
+            <materialPrice xsi:type="xsd:float">230.88</materialPrice>
+            <VAT xsi:type="xsd:float">46.18</VAT>
+            <totalPrice xsi:type="xsd:float">277.06</totalPrice>
+            <discount xsi:type="xsd:float">9</discount>
+            <available xsi:type="xsd:string">P</available>
+            <priceValidTill xsi:type="xsd:dateTime">2026-12-31T00:00:00</priceValidTill>
+            <errorID xsi:type="xsd:string">0000</errorID>
+            <availabilityLine xsi:type="SOAP-ENC:Array" SOAP-ENC:arrayType="ns0:OutputAvailabilityLine[2]">
+              <item xsi:type="ns0:OutputAvailabilityLine">
+                <lineNr xsi:type="xsd:integer">1</lineNr>
+                <availableQty xsi:type="xsd:float">2000</availableQty>
+                <availableDate xsi:type="xsd:dateTime">2026-11-25T00:00:00</availableDate>
+              </item>
+              <item xsi:type="ns0:OutputAvailabilityLine">
+                <lineNr xsi:type="xsd:integer">1</lineNr>
+                <availableQty xsi:type="xsd:float">500</availableQty>
+                <availableDate xsi:type="xsd:dateTime">2026-12-02T00:00:00</availableDate>
+              </item>
+            </availabilityLine>
+            <additionalPricing xsi:type="SOAP-ENC:Array" SOAP-ENC:arrayType="ns0:OutputAdditionalPricing[1]">
+              <item xsi:type="ns0:OutputAdditionalPricing">
+                <lineNr xsi:type="xsd:integer">1</lineNr>
+                <priceCode xsi:type="xsd:string">ZREO</priceCode>
+                <rate xsi:type="xsd:float">5</rate>
+                <rateCurrency xsi:type="xsd:string">EUR</rateCurrency>
+                <priceQty xsi:type="xsd:integer">1</priceQty>
+                <priceUnit xsi:type="xsd:string">ZRM</priceUnit>
+                <totalPrice xsi:type="xsd:float">5</totalPrice>
+              </item>
+            </additionalPricing>
+          </item>
+          <item xsi:type="ns0:OutputDetailRow">
+            <lineNr xsi:type="xsd:integer">2</lineNr>
+            <productID xsi:type="xsd:string">402704</productID>
+            <orderUnit xsi:type="xsd:string">ZBX</orderUnit>
+            <quantity xsi:type="xsd:float">1</quantity>
+            <unitPrice xsi:type="xsd:float">0</unitPrice>
+            <priceQty xsi:type="xsd:float">0</priceQty>
+            <priceUnit xsi:type="xsd:string"></priceUnit>
+            <materialPrice xsi:type="xsd:float">0</materialPrice>
+            <VAT xsi:type="xsd:float">0</VAT>
+            <totalPrice xsi:type="xsd:float">0</totalPrice>
+            <discount xsi:type="xsd:float">0</discount>
+            <available xsi:type="xsd:string">N</available>
+            <errorID xsi:type="xsd:string">0005</errorID>
+          </item>
+          <item xsi:type="ns0:OutputDetailRow">
+            <lineNr xsi:type="xsd:integer">3</lineNr>
+            <productID xsi:type="xsd:string">999999999</productID>
+            <orderUnit xsi:type="xsd:string">ST</orderUnit>
+            <quantity xsi:type="xsd:float">1</quantity>
+            <available xsi:type="xsd:string">N</available>
+            <errorID xsi:type="xsd:string">0004</errorID>
+          </item>
+        </detailRow>
+        <additionalPricing xsi:type="SOAP-ENC:Array" SOAP-ENC:arrayType="ns0:OutputAdditionalPricing[2]">
+          <item xsi:type="ns0:OutputAdditionalPricing">
+            <lineNr xsi:type="xsd:integer">0</lineNr>
+            <priceCode xsi:type="xsd:string">ZSOC</priceCode>
+            <rate xsi:type="xsd:float">15</rate>
+            <rateCurrency xsi:type="xsd:string">EUR</rateCurrency>
+            <priceQty xsi:type="xsd:integer">1</priceQty>
+            <priceUnit xsi:type="xsd:string"></priceUnit>
+            <totalPrice xsi:type="xsd:float">15</totalPrice>
+          </item>
+          <item xsi:type="ns0:OutputAdditionalPricing">
+            <lineNr xsi:type="xsd:integer">0</lineNr>
+            <priceCode xsi:type="xsd:string"></priceCode>
+          </item>
+        </additionalPricing>
+      </stockPriceOutput>
+    </ser-root:stockPriceCheckResponse>
+  </SOAP-ENV:Body>
+</SOAP-ENV:Envelope>

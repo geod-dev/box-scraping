@@ -22,7 +22,7 @@ from competitor_catalog.api.deps import (
     require_api_key,
 )
 from competitor_catalog.db import repositories as repo
-from competitor_catalog.db.models import Category, Product, ProductMatch, ScrapeObservation
+from competitor_catalog.db.models import ApiPriceObservation, Category, Product, ProductMatch, ScrapeObservation
 from competitor_catalog.matching import service as matching_service
 
 router = APIRouter(prefix="/products", tags=["products"], dependencies=[Depends(require_api_key)])
@@ -146,9 +146,15 @@ def list_products(
     ids = [p.id for p in result["items"]]
     prices = views.price_summaries(session, ids)
     trends = views.price_trends(session, ids)
+    api = views.api_prices(session, ids)
     result["items"] = [
         schemas.ProductListItem.model_validate(
-            {**_columns(p), "latest_price": prices.get(p.id), "price_trend": trends.get(p.id)}
+            {
+                **_columns(p),
+                "latest_price": prices.get(p.id),
+                "price_trend": trends.get(p.id),
+                "api_price": api.get(p.id),
+            }
         )
         for p in result["items"]
     ]
@@ -305,6 +311,7 @@ def _detail(session, product: Product) -> dict[str, Any]:
         **_columns(product),
         "latest_price": prices.get(product.id),
         "price_trend": views.price_trends(session, [product.id]).get(product.id),
+        "api_price": views.api_prices(session, [product.id]).get(product.id),
         "category_path": views.category_path(session, product.category_id),
         "listed_in": views.listed_in(session, product),
         "latest_prices": repo.latest_observations(session, product.id),
@@ -415,6 +422,21 @@ def price_history(
 def price_for_quantity(product_id: int, quantity: Annotated[Decimal, Query(gt=0)], session: SessionDep):
     _product(session, product_id)
     return repo.price_for_quantity(session, product_id, quantity)
+
+
+@router.get(
+    "/{product_id}/api-prices",
+    response_model=list[schemas.ApiPriceOut],
+    summary="Prices answered by the competitor's pricing API (Antalis customer prices), newest first",
+)
+def api_price_history(product_id: int, session: SessionDep, limit: Annotated[int, Query(ge=1, le=500)] = 50):
+    _product(session, product_id)
+    return session.scalars(
+        select(ApiPriceObservation)
+        .where(ApiPriceObservation.product_id == product_id)
+        .order_by(ApiPriceObservation.observed_at.desc(), ApiPriceObservation.id.desc())
+        .limit(limit)
+    ).all()
 
 
 def _check_category(session, competitor_id: int, category_id: int | None) -> None:

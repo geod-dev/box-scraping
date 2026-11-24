@@ -38,6 +38,8 @@ REFUSAL_STATUS = {
     "reference_catalog_required": 409,
     "job_not_restartable": 409,
     "nothing_to_retry": 409,
+    "api_pricing_unsupported": 409,
+    "api_pricing_not_configured": 409,
 }
 JobBody = Annotated[
     schemas.JobIn,
@@ -78,7 +80,7 @@ def get_worker(key: str, session: SessionDep, matching: MatchingDep):
     "/{key}/worker/start",
     response_model=schemas.JobOut,
     status_code=202,
-    summary="Start the worker on a task (catalog_sync, price_refresh or matching)",
+    summary="Start the worker on a task (catalog_sync, price_refresh, matching or api_price_refresh)",
     responses={409: {"model": schemas.ErrorResponse}, 422: {"model": schemas.ErrorResponse}},
 )
 def start_worker(key: str, body: JobBody, session: SessionDep, configs: ConfigsDep, matching: MatchingDep):

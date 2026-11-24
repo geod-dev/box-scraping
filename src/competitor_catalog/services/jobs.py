@@ -30,6 +30,7 @@ from sqlalchemy import exists, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
+from competitor_catalog.antalis_api import AntalisApiAuthError
 from competitor_catalog.core.adapter import load_adapter
 from competitor_catalog.core.config import CompetitorConfig
 from competitor_catalog.db.models import (
@@ -45,6 +46,8 @@ from competitor_catalog.http.base import Fetcher
 from competitor_catalog.matching import service as matching_service
 from competitor_catalog.matching.embeddings import EmbeddingError
 from competitor_catalog.matching.service import MatchingOptions, MatchingRun, MatchingRuntime
+from competitor_catalog.services import api_price_refresh as api_pricing
+from competitor_catalog.services.api_price_refresh import ApiPriceRefresh, ApiPriceRefreshOptions
 from competitor_catalog.services.catalog_sync import CatalogSync, CatalogSyncOptions
 from competitor_catalog.services.estimates import Estimate, estimate_job
 from competitor_catalog.services.notifications import notify
@@ -53,8 +56,13 @@ from competitor_catalog.services.runs import RunCancelled, RunInterrupted, RunOb
 
 log = logging.getLogger(__name__)
 
-TASKS = ("catalog_sync", "price_refresh", "matching")
-TASK_LABELS = {"catalog_sync": "Catalog sync", "price_refresh": "Price refresh", "matching": "Product matching"}
+TASKS = ("catalog_sync", "price_refresh", "matching", "api_price_refresh")
+TASK_LABELS = {
+    "catalog_sync": "Catalog sync",
+    "price_refresh": "Price refresh",
+    "matching": "Product matching",
+    "api_price_refresh": "API price refresh",
+}
 STEP_LABELS = {
     "queued": "Waiting for the worker",
     "starting": "Starting",
@@ -62,6 +70,7 @@ STEP_LABELS = {
     "sync_products": "Syncing product pages (details + prices)",
     "select_products": "Selecting products",
     "refresh_prices": "Refreshing product prices",
+    "fetch_api_prices": "Fetching customer prices from the pricing API",
     "detect_changes": "Detecting changed products (obsolete matches)",
     "embed": "Computing embeddings (Voyage AI)",
     "match": "Scoring candidates against the reference catalog",
@@ -72,11 +81,13 @@ TASK_STEPS = {
     "catalog_sync": ("crawl_listings", "sync_products", "finalize"),
     "price_refresh": ("refresh_prices",),
     "matching": ("detect_changes", "embed", "match", "finalize"),
+    "api_price_refresh": ("fetch_api_prices",),
 }
 OPTION_CLASSES = {
     "catalog_sync": CatalogSyncOptions,
     "price_refresh": PriceRefreshOptions,
     "matching": MatchingOptions,
+    "api_price_refresh": ApiPriceRefreshOptions,
 }
 # Default for catalog syncs started by the API: products whose details were synced less
 # than 48 h ago (e.g. by an interrupted previous run) are confirmed without being refetched.
@@ -125,7 +136,9 @@ def normalize_options(task: str, options: dict[str, Any] | None) -> dict[str, An
         raise JobRequestError("invalid_options", str(exc)) from exc
 
 
-def build_options(task: str, options: dict[str, Any]) -> CatalogSyncOptions | PriceRefreshOptions | MatchingOptions:
+def build_options(
+    task: str, options: dict[str, Any]
+) -> CatalogSyncOptions | PriceRefreshOptions | MatchingOptions | ApiPriceRefreshOptions:
     cls = OPTION_CLASSES[task]
     allowed = {f.name for f in fields(cls)}
     return cls(**{k: v for k, v in options.items() if k in allowed})
@@ -147,17 +160,22 @@ def active_job(session: Session, competitor_id: int) -> WorkerJob | None:
 def allowed_tasks(
     session: Session, competitor: Competitor, matching: MatchingRuntime | None = None
 ) -> dict[str, str | None]:
-    """task -> None when it can be started now, else the refusal code."""
+    """task -> None when it can be started now, else the refusal code. ``api_price_refresh`` is
+    only listed for the competitors that have a pricing API (``options.api_pricing``)."""
     busy = active_job(session, competitor.id) is not None
     result: dict[str, str | None] = {}
     for task in TASKS:
+        if task == "api_price_refresh" and not api_pricing.supports_api_pricing(competitor):
+            continue
         if not competitor.enabled:
             result[task] = "competitor_disabled"
         elif task == "matching" and (code := matching_service.refusal(session, competitor, matching)):
             result[task] = code
+        elif task == "api_price_refresh" and (code := api_pricing.refusal(competitor)):
+            result[task] = code
         elif busy:
             result[task] = "worker_busy"
-        elif task == "price_refresh" and competitor.last_full_catalog_at is None:
+        elif task in ("price_refresh", "api_price_refresh") and competitor.last_full_catalog_at is None:
             result[task] = "catalog_required"
         else:
             result[task] = None
@@ -182,7 +200,9 @@ def enqueue_job(
         raise JobRequestError("competitor_disabled", f"competitor {competitor.key} is disabled in its config")
     if task == "matching" and (code := matching_service.refusal(session, competitor, matching)):
         raise JobRequestError(code, f"{competitor.key}: {matching_service.REFUSALS[code]}")
-    if task == "price_refresh" and competitor.last_full_catalog_at is None:
+    if task == "api_price_refresh" and (code := api_pricing.refusal(competitor)):
+        raise JobRequestError(code, f"{competitor.key}: {api_pricing.REFUSALS[code]}")
+    if task in ("price_refresh", "api_price_refresh") and competitor.last_full_catalog_at is None:
         raise JobRequestError(
             "catalog_required", f"{competitor.key}: a full catalog sync must succeed before a price refresh"
         )
@@ -244,7 +264,7 @@ def restart_options(job: WorkerJob) -> dict[str, Any]:
     hours = round((utcnow() - started).total_seconds() / 3600 + 0.05, 2)
     if job.task == "catalog_sync":
         options["resume_within_hours"] = max(float(options.get("resume_within_hours") or 0), hours)
-    elif job.task == "price_refresh":
+    elif job.task in ("price_refresh", "api_price_refresh"):
         options["skip_fresh_hours"] = max(float(options.get("skip_fresh_hours") or 0), hours)
     return options
 
@@ -671,7 +691,7 @@ class JobObserver(RunObserver):
             is_estimate = embed["goal"] is None or match["goal"] is None
             total = embed_total + match_total
         else:
-            info = self.steps["refresh_prices"]
+            info = self.steps["fetch_api_prices" if self.task == "api_price_refresh" else "refresh_prices"]
             done_total = info["done"]
             total = info["goal"] if info["goal"] is not None else self.estimate.requests
             is_estimate = info["goal"] is None
@@ -827,6 +847,13 @@ def run_job(
                 competitor_options=config.matching,
             ).run()
             observer.counters = result.counters
+        elif task == "api_price_refresh":
+            pricing = api_pricing.pricing_config(config)
+            fetcher = api_pricing.make_client(pricing)  # closed below like a fetcher
+            result = ApiPriceRefresh(factory, job.competitor_id, fetcher.enquire, pricing, observer, job_id=job_id).run(
+                build_options(task, options)
+            )
+            observer.counters = {**result.counters, "api_requests": fetcher.requests}
         elif task == "catalog_sync":
             fetcher = fetcher_factory(config)
             result = CatalogSync(load_adapter(config), fetcher, factory, job.competitor_id, observer).run(
@@ -839,7 +866,9 @@ def run_job(
                 build_options(task, options)
             )
         status = result.status
-        if status == "failed" and task != "matching":
+        if task == "api_price_refresh":
+            error = result.error
+        elif status == "failed" and task != "matching":
             with transaction(factory) as session:
                 error = session.get(ScrapeRun, result.run_id).error
     except RunCancelled:
@@ -849,6 +878,10 @@ def run_job(
     except RunGuardStopped as exc:
         status, error = "failed", f"stopped by safety guard: {exc}"
     except matching_service.MatchingError as exc:
+        status, error = "failed", f"{exc.code}: {exc.message}"
+    except AntalisApiAuthError as exc:
+        status, error = "failed", f"pricing API: {exc}"
+    except api_pricing.ApiPricingError as exc:
         status, error = "failed", f"{exc.code}: {exc.message}"
     except EmbeddingError as exc:  # Voyage refused (key, quota) or stayed unavailable
         status, error = "failed", f"embedding provider: {exc}"
@@ -956,6 +989,16 @@ def _summary(job: WorkerJob, run: ScrapeRun | None, observer: JobObserver | None
             f"{c.get('needs_review', 0)} to review, {c.get('no_match', 0)} without match), "
             f"{c.get('deprecated_detected', 0)} obsolete detected, {c.get('embedding_tokens', 0)} embedding tokens"
         )
+    if job.task == "api_price_refresh" and observer is not None and observer.counters:
+        c = observer.counters
+        codes = c.get("api_error_codes") or {}
+        refused = ", ".join(f"{n} x {code}" for code, n in sorted(codes.items()))
+        parts.append(
+            f"{c.get('products_selected', 0)} products asked in {c.get('requests', 0)} enquiries: "
+            f"{c.get('priced', 0)} priced, {c.get('api_errors', 0)} refused by the API"
+            + (f" ({refused})" if refused else "")
+            + f", {c.get('products_failed', 0)} failed"
+        )
     if run is not None:
         parts.append(
             f"{run.pages_fetched} pages, {run.categories_seen} categories, {run.products_seen} products "
@@ -972,6 +1015,11 @@ def _summary(job: WorkerJob, run: ScrapeRun | None, observer: JobObserver | None
 def _estimate_text(estimate: Estimate) -> str:
     if estimate.task == "matching":
         return f"{estimate.products} product(s) to match, ~{_duration(estimate.seconds or 0)}"
+    if estimate.task == "api_price_refresh":
+        return (
+            f"{estimate.products} product(s) in {estimate.requests} API enquiries, "
+            f"~{_duration(estimate.seconds or 0)}, no scraping credit"
+        )
     if estimate.seconds is None:
         return "duration unknown (no history yet)"
     return f"about {estimate.requests} requests, ~{_duration(estimate.seconds)}, ~{estimate.credits} credits"

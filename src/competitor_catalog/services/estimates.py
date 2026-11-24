@@ -43,6 +43,8 @@ MIN_PAGES_FOR_MEASURE = 20
 EMBEDDING_REQUEST_SECONDS = 3.0
 EMBEDDING_TOKENS_PER_TEXT = 100  # measured: title + description of a packaging product
 MATCH_SECONDS_PER_PRODUCT = 0.02
+# Pricing API (Antalis): one SOAP enquiry prices a batch of products (not measured yet).
+API_ENQUIRY_SECONDS = 3.0
 
 
 @dataclass
@@ -147,6 +149,8 @@ def estimate_job(
 ) -> Estimate:
     if task == "matching":
         return estimate_matching(session, competitor_id, config, options, matching_config)
+    if task == "api_price_refresh":
+        return estimate_api_prices(session, competitor_id, config, options)
     spr, spr_basis = seconds_per_request(session, competitor_id, config)
     estimate = Estimate(task=task, seconds_per_request=round(spr, 2), basis=[spr_basis])
     if task == "catalog_sync":
@@ -371,6 +375,30 @@ def competitor_has_full_catalog(session: Session, competitor_id: int) -> bool:
             .limit(1)
         )
         is not None
+    )
+
+
+def estimate_api_prices(
+    session: Session, competitor_id: int, config: CompetitorConfig, options: dict[str, Any]
+) -> Estimate:
+    """Pricing API: one enquiry per batch of products, no page and no Scrape.do credit."""
+    from competitor_catalog.services import api_price_refresh as api_pricing
+
+    pricing = api_pricing.pricing_config(config)
+    products = api_pricing.count_selection(session, competitor_id, options)
+    requests = -(-products // max(1, int(pricing.batch_size)))
+    spr = max(float(pricing.request_interval_seconds), API_ENQUIRY_SECONDS)
+    return Estimate(
+        task="api_price_refresh",
+        products=products,
+        requests=requests,
+        seconds_per_request=round(spr, 2),
+        seconds=round(requests * spr),
+        credits=0,
+        basis=[
+            f"{products} product(s) with a catalog reference selected by the options",
+            f"{pricing.batch_size} products per API enquiry, ~{spr:.0f} s per enquiry (assumed)",
+        ],
     )
 
 

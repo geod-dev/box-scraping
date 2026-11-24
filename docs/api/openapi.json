@@ -297,7 +297,7 @@
         "tags": [
           "competitors & workers"
         ],
-        "summary": "Start the worker on a task (catalog_sync, price_refresh or matching)",
+        "summary": "Start the worker on a task (catalog_sync, price_refresh, matching or api_price_refresh)",
         "description": "Queues a job; the worker process picks it up within a few seconds.\n\nRefusals (HTTP 409): ``worker_busy`` (the competitor already has a queued/running job,\nwhatever its task), ``catalog_required`` (price refresh or matching before any full\ncatalog sync), ``competitor_disabled``; matching only: ``matching_reference`` (the\nreference catalog itself), ``reference_catalog_required``, ``reference_missing``,\n``matching_not_configured`` (no VOYAGE_API_KEY).",
         "operationId": "start_worker_api_v1_competitors__key__worker_start_post",
         "security": [
@@ -333,6 +333,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/MatchingJobIn"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ApiPriceRefreshJobIn"
                   }
                 ],
                 "examples": [
@@ -611,6 +614,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/MatchingJobIn"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ApiPriceRefreshJobIn"
                   }
                 ],
                 "examples": [
@@ -700,7 +706,8 @@
                   "enum": [
                     "catalog_sync",
                     "price_refresh",
-                    "matching"
+                    "matching",
+                    "api_price_refresh"
                   ],
                   "type": "string"
                 },
@@ -3000,6 +3007,72 @@
                     "$ref": "#/components/schemas/ObservationOut"
                   },
                   "title": "Response Price For Quantity Api V1 Products  Product Id  Prices For Quantity Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/products/{product_id}/api-prices": {
+      "get": {
+        "tags": [
+          "products"
+        ],
+        "summary": "Prices answered by the competitor's pricing API (Antalis customer prices), newest first",
+        "operationId": "api_price_history_api_v1_products__product_id__api_prices_get",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "product_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Product Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApiPriceOut"
+                  },
+                  "title": "Response Api Price History Api V1 Products  Product Id  Api Prices Get"
                 }
               }
             }
@@ -6455,6 +6528,307 @@
   },
   "components": {
     "schemas": {
+      "ApiPriceOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "product_id": {
+            "type": "integer",
+            "title": "Product Id"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "observed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Observed At"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "requested_unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested Unit",
+            "description": "order unit sent (null = the product's sales unit)"
+          },
+          "requested_quantity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested Quantity"
+          },
+          "unit_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Price",
+            "description": "excl. VAT, for price_quantity price_unit"
+          },
+          "price_quantity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Quantity",
+            "description": "e.g. 1000 when the price is per 1000 sheets"
+          },
+          "price_unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Unit",
+            "description": "Antalis unit code: ST (piece), ZSH (sheet), ROL, KAR, ZBX..."
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "line_amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line Amount",
+            "description": "total excl. VAT of the requested quantity"
+          },
+          "line_vat": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line Vat"
+          },
+          "line_total": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line Total",
+            "description": "total incl. VAT of the requested quantity"
+          },
+          "discount_percent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discount Percent",
+            "description": "discount applied to the list price"
+          },
+          "available": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available",
+            "description": "Y, N or P (partial) for the requested quantity"
+          },
+          "price_valid_until": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Valid Until"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "details": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Details"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "product_id",
+          "job_id",
+          "observed_at",
+          "source",
+          "requested_unit",
+          "requested_quantity",
+          "unit_price",
+          "price_quantity",
+          "price_unit",
+          "currency",
+          "line_amount",
+          "line_vat",
+          "line_total",
+          "discount_percent",
+          "available",
+          "price_valid_until",
+          "error_code",
+          "error_message",
+          "details"
+        ],
+        "title": "ApiPriceOut",
+        "description": "A price answered by the competitor's pricing API (Antalis: the price of our customer\naccount, which can differ from the public web price). ``error_code`` set = the API refused\nthe line (unknown product, unknown unit...) and ``unit_price`` is null."
+      },
+      "ApiPriceRefreshJobIn": {
+        "properties": {
+          "task": {
+            "type": "string",
+            "const": "api_price_refresh",
+            "title": "Task"
+          },
+          "options": {
+            "$ref": "#/components/schemas/ApiPriceRefreshOptionsIn"
+          }
+        },
+        "type": "object",
+        "required": [
+          "task"
+        ],
+        "title": "ApiPriceRefreshJobIn"
+      },
+      "ApiPriceRefreshOptionsIn": {
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category",
+            "description": "category id, external id or URL (whole subtree)"
+          },
+          "references": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "References",
+            "description": "only these catalog references"
+          },
+          "skip_fresh_hours": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skip Fresh Hours",
+            "description": "skip products priced by the API less than N hours ago"
+          },
+          "include_missing": {
+            "type": "boolean",
+            "title": "Include Missing",
+            "description": "also price products flagged missing",
+            "default": false
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ApiPriceRefreshOptionsIn",
+        "description": "Options of an API price refresh (competitors with a pricing API: Antalis). Leave everything\nempty to price every active product."
+      },
       "BanIn": {
         "properties": {
           "reason": {
@@ -8435,7 +8809,8 @@
             "enum": [
               "catalog_sync",
               "price_refresh",
-              "matching"
+              "matching",
+              "api_price_refresh"
             ],
             "title": "Task"
           },
@@ -8686,7 +9061,8 @@
             "enum": [
               "catalog_sync",
               "price_refresh",
-              "matching"
+              "matching",
+              "api_price_refresh"
             ],
             "title": "Task"
           },
@@ -9819,7 +10195,9 @@
                   "matching_reference",
                   "reference_missing",
                   "matching_not_configured",
-                  "reference_catalog_required"
+                  "reference_catalog_required",
+                  "api_pricing_unsupported",
+                  "api_pricing_not_configured"
                 ]
               },
               {
@@ -11990,6 +12368,17 @@
             ],
             "description": "last change of the from price; null if it never changed"
           },
+          "api_price": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApiPriceOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "latest answer of the competitor's pricing API (Antalis customer price); null if never asked"
+          },
           "long_description": {
             "anyOf": [
               {
@@ -12336,6 +12725,17 @@
               }
             ],
             "description": "last change of the from price; null if it never changed"
+          },
+          "api_price": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApiPriceOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "latest answer of the competitor's pricing API (Antalis customer price); null if never asked"
           }
         },
         "type": "object",
@@ -13463,7 +13863,9 @@
                   "matching_reference",
                   "reference_missing",
                   "matching_not_configured",
-                  "reference_catalog_required"
+                  "reference_catalog_required",
+                  "api_pricing_unsupported",
+                  "api_pricing_not_configured"
                 ]
               },
               {

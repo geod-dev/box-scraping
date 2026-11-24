@@ -1,0 +1,157 @@
+"""Antalis pricing API client: SOAP request, answer parsing, transport errors (no network)."""
+
+from __future__ import annotations
+
+from decimal import Decimal
+
+import httpx
+import pytest
+from lxml import etree
+
+from competitor_catalog.antalis_api import (
+    AntalisApiAuthError,
+    AntalisApiCredentials,
+    AntalisApiError,
+    AntalisPriceClient,
+    EnquiryLine,
+    build_envelope,
+    customer_id_from_user,
+    parse_response,
+)
+from tests.conftest import FIXTURES
+
+CREDS = AntalisApiCredentials(user="FR_123456_test", password="secret", customer_id="123456", url="https://api.test/x")
+OK = (FIXTURES / "antalis_api" / "response_ok.xml").read_bytes()
+
+
+def test_customer_id_from_user():
+    assert customer_id_from_user("FR_1469349_occipack") == "1469349"
+    assert customer_id_from_user("CH_123456_Mark") == "123456"
+    assert customer_id_from_user("occipack") is None
+
+
+def test_credentials_from_env(monkeypatch):
+    monkeypatch.delenv("ANTALIS_API_CUSTOMER_ID", raising=False)
+    monkeypatch.delenv("ANTALIS_API_URL", raising=False)
+    monkeypatch.setenv("ANTALIS_API_USER", "FR_42_me")
+    monkeypatch.setenv("ANTALIS_API_PASSWORD", "pw")
+    creds = AntalisApiCredentials.from_env(default_url="https://config/url")
+    assert (creds.customer_id, creds.url) == ("42", "https://config/url")
+    assert "pw" not in repr(creds)
+    monkeypatch.setenv("ANTALIS_API_PASSWORD", "")
+    assert AntalisApiCredentials.from_env() is None
+
+
+def test_envelope_has_header_and_one_row_per_line():
+    body = build_envelope(CREDS, [EnquiryLine("402704", "ZBX", Decimal("1.0")), EnquiryLine("4<00", "", Decimal(5))])
+    root = etree.fromstring(body)
+    local = [etree.QName(e).localname for e in root.iter() if isinstance(e.tag, str)]
+    assert local.count("item") == 2
+    texts = {etree.QName(e).localname: e.text for e in root.iter() if isinstance(e.tag, str)}
+    assert texts["userCode"] == "FR_123456_test"
+    assert texts["customerID"] == "123456"
+    assert texts["enquiryType"] == "S+P"
+    rows = [e for e in root.iter() if isinstance(e.tag, str) and etree.QName(e).localname == "item"]
+    assert [r.findtext("productID") for r in rows] == ["402704", "4<00"]  # escaped in the XML, read back
+    assert [r.findtext("quantity") for r in rows] == ["1", "5"]
+    assert [r.findtext("lineNr") for r in rows] == ["1", "2"]
+    assert b"stns1:InputDetailRow[2]" in body
+
+
+def test_envelope_limits():
+    with pytest.raises(ValueError):
+        build_envelope(CREDS, [])
+
+
+def test_parse_priced_and_refused_lines():
+    result = parse_response(OK)
+    assert result.currency == "EUR" and result.error_id == "0000"
+    assert [a.code for a in result.additional_pricing] == ["ZSOC"]  # header-level, empty priceCode ignored
+    first, unit_error, unknown = result.lines
+    assert first.ok
+    assert (first.unit_price, first.price_qty, first.price_unit) == (Decimal("92.35"), Decimal(1000), "ZSH")
+    assert first.material_price == Decimal("230.88")
+    assert (first.vat, first.total_price) == (Decimal("46.18"), Decimal("277.06"))
+    assert first.discount == Decimal(9) and first.available == "P"
+    assert first.price_valid_till.year == 2026
+    assert first.availability == [
+        {"available_qty": "2000", "available_date": "2026-11-25T00:00:00"},
+        {"available_qty": "500", "available_date": "2026-12-02T00:00:00"},
+    ]
+    assert first.additional_pricing[0].label == "Ouverture de rame"
+    assert not unit_error.ok and unit_error.error_id == "0005" and unit_error.error_label == "unknown order unit"
+    assert unknown.error_label == "unknown product" and unknown.unit_price is None
+
+
+def test_parse_multi_reference_encoding():
+    """SOAP encoding may serialize array items as references (href="#id")."""
+    xml = b"""<?xml version="1.0"?>
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body>
+<m:stockPriceCheckResponse xmlns:m="urn:x"><stockPriceOutput href="#out"/></m:stockPriceCheckResponse>
+<multiRef id="out"><currency>EUR</currency><errorID>0</errorID><detailRow><item href="#r1"/></detailRow></multiRef>
+<multiRef id="r1"><lineNr>1</lineNr><productID>12</productID><unitPrice>3,5</unitPrice><priceQty>1</priceQty>
+<priceUnit>ST</priceUnit><errorID>0000</errorID></multiRef>
+</soap:Body></soap:Envelope>"""
+    result = parse_response(xml)
+    assert result.error_id == "0000"
+    assert result.lines[0].unit_price == Decimal("3.5") and result.lines[0].ok
+
+
+def test_parse_fault_and_garbage():
+    fault = b"""<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><s:Fault>
+<faultcode>SOAP-ENV:Client</faultcode><faultstring>[ISS.0088.9112] bad input</faultstring>
+</s:Fault></s:Body></s:Envelope>"""
+    with pytest.raises(AntalisApiError, match="bad input") as exc:
+        parse_response(fault)
+    assert not exc.value.retryable
+    with pytest.raises(AntalisApiError, match="not XML"):
+        parse_response(b"<html")
+
+
+def _client(handler, **kw) -> AntalisPriceClient:
+    return AntalisPriceClient(CREDS, transport=httpx.MockTransport(handler), retry_pause_seconds=0, **kw)
+
+
+def test_client_sends_basic_auth_and_parses():
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["auth"] = request.headers["authorization"]
+        seen["type"] = request.headers["content-type"]
+        return httpx.Response(200, content=OK)
+
+    result = _client(handler).enquire([EnquiryLine("385709", "ZSH", Decimal(2500))])
+    assert seen["auth"].startswith("Basic ") and seen["type"].startswith("text/xml")
+    assert len(result.lines) == 3
+
+
+def test_client_retries_server_errors_then_gives_up():
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        return httpx.Response(503, text="busy") if len(calls) < 2 else httpx.Response(200, content=OK)
+
+    client = _client(handler, max_attempts=3)
+    assert client.enquire([EnquiryLine("1")]).currency == "EUR"
+    assert client.requests == 2
+
+    always = _client(lambda r: httpx.Response(502, text="down"), max_attempts=2)
+    with pytest.raises(AntalisApiError, match="HTTP 502"):
+        always.enquire([EnquiryLine("1")])
+    assert always.requests == 2
+
+
+def test_client_auth_error_is_not_retried():
+    client = _client(lambda r: httpx.Response(401), max_attempts=3)
+    with pytest.raises(AntalisApiAuthError):
+        client.enquire([EnquiryLine("1")])
+    assert client.requests == 1
+
+
+def test_client_backend_down_is_an_error():
+    header_ok = b'<errorID xsi:type="xsd:string">0000</errorID>\n        <detailRow'
+    body = OK.replace(header_ok, b"<errorID>0090</errorID><detailRow")
+    client = _client(lambda r: httpx.Response(200, content=body), max_attempts=1)
+    with pytest.raises(AntalisApiError, match="0090"):
+        client.enquire([EnquiryLine("1")])

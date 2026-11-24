@@ -53,7 +53,7 @@ MATCH_STATUSES = ("auto_matched", "needs_review", "no_match", "validated", "reje
 MATCH_HUMAN_STATUSES = ("validated", "rejected")
 MATCH_ENGINE_STATUSES = ("auto_matched", "needs_review", "no_match")
 MATCH_EVENTS = ("computed", "recomputed", "validated", "rejected", "deprecated", "reset")
-JOB_TASKS = ("catalog_sync", "price_refresh", "matching")
+JOB_TASKS = ("catalog_sync", "price_refresh", "matching", "api_price_refresh")
 JOB_STATUSES = ("queued", "running", "paused", "succeeded", "partial", "failed", "cancelled", "interrupted")
 JOB_ACTIVE_STATUSES = ("queued", "running", "paused")
 NOTIFICATION_LEVELS = ("info", "success", "warning", "error")
@@ -405,6 +405,46 @@ class ScrapeObservation(Base):
     tax_mode: Mapped[str] = mapped_column(Text)
     is_promotional: Mapped[bool | None] = mapped_column(Boolean)
     metadata_: Mapped[dict[str, Any]] = mapped_column("metadata", JSONB, server_default=text("'{}'::jsonb"))
+
+
+class ApiPriceObservation(Base):
+    """One price answered by a competitor's own pricing API for one product (append-only).
+
+    Kept apart from ``scrape_observations`` (the public web prices): the API returns the price
+    negotiated for our customer account, which can differ. A line the API refused (unknown
+    product, unknown unit...) is stored too, with ``error_code`` and no price."""
+
+    __tablename__ = "api_price_observations"
+    __table_comment__ = "Append-only history of prices returned by a competitor pricing API (Antalis customer prices)"
+    __table_args__ = (
+        CheckConstraint("unit_price IS NULL OR unit_price >= 0", name="ck_api_obs_price_non_negative"),
+        CheckConstraint("currency IS NULL OR currency ~ '^[A-Z]{3}$'", name="ck_api_obs_currency"),
+        Index("ix_api_obs_product_observed", "product_id", "observed_at"),
+        Index("ix_api_obs_job", "job_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"))
+    job_id: Mapped[int | None] = mapped_column(ForeignKey("worker_jobs.id", ondelete="SET NULL"))
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    source: Mapped[str] = mapped_column(Text, comment="the API, e.g. 'antalis_stock_price'")
+    requested_unit: Mapped[str | None] = mapped_column(Text, comment="order unit sent (empty = the sales unit)")
+    requested_quantity: Mapped[Decimal | None] = mapped_column(Numeric)
+    unit_price: Mapped[Decimal | None] = mapped_column(Numeric, comment="price of price_quantity price_unit, excl. VAT")
+    price_quantity: Mapped[Decimal | None] = mapped_column(Numeric, comment="e.g. 1000 for a price per 1000 sheets")
+    price_unit: Mapped[str | None] = mapped_column(Text, comment="Antalis unit code (ST, ZSH, ROL, KAR...)")
+    currency: Mapped[str | None] = mapped_column(String(3))
+    line_amount: Mapped[Decimal | None] = mapped_column(Numeric, comment="total excl. VAT of the requested quantity")
+    line_vat: Mapped[Decimal | None] = mapped_column(Numeric)
+    line_total: Mapped[Decimal | None] = mapped_column(Numeric, comment="total incl. VAT of the requested quantity")
+    discount_percent: Mapped[Decimal | None] = mapped_column(Numeric, comment="discount applied to the list price")
+    available: Mapped[str | None] = mapped_column(Text, comment="Y, N or P (partial)")
+    price_valid_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error_code: Mapped[str | None] = mapped_column(Text, comment="null = priced; else the API error code")
+    error_message: Mapped[str | None] = mapped_column(Text)
+    details: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, server_default=text("'{}'::jsonb"), comment="availability lines, additional pricing..."
+    )
 
 
 class TextEmbedding(Base):

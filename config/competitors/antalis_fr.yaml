@@ -32,6 +32,19 @@ scrapedo:
   timeout_ms: 60000
 
 options:
+  # Antalis "Stock and Price Enquiry" web service (SOAP): the prices of our customer account,
+  # which can differ from the public e-shop prices. Used by the "api_price_refresh" task, which
+  # stores them next to the scraped prices (api_price_observations). Credentials come from the
+  # environment: ANTALIS_API_USER, ANTALIS_API_PASSWORD (optional ANTALIS_API_CUSTOMER_ID,
+  # ANTALIS_API_URL). See docs/antalis-api.md.
+  api_pricing:
+    enabled: true
+    # Production endpoint (preprod: port 1000). ANTALIS_API_URL overrides it.
+    url: https://etrade.antalis-commerce.com:1001/localhost/ProdSecureStockAndPriceCheck/SOAPServiceInstance/Services/customerStockAndPriceService/customerStockAndPricePortType/customerStockAndPricePortType
+    batch_size: 100              # products per enquiry (max 999)
+    request_interval_seconds: 0  # no rate limit on this API
+    timeout_seconds: 120
+    max_attempts: 3
   # pageDataModel.category_type_id placeholder used by sector pages (not a real id).
   ignored_category_external_ids: [HQ00000]
   # Some products (machines...) show no price, only "Demander à être rappelé", while their

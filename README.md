@@ -61,6 +61,7 @@ uv run catalog-scraper price-refresh --competitor antalis_fr
 |---|---|---|
 | `SCRAPEDO_API_KEY` | yes (network commands) | Scrape.do token. Read from the environment only, never logged (see §6). |
 | `VOYAGE_API_KEY` | matching | Voyage AI key (embeddings). Without it matching is disabled (`matching_not_configured`). Never logged. |
+| `ANTALIS_API_USER`, `ANTALIS_API_PASSWORD` | API prices | Antalis pricing API (task `api_price_refresh`, see `docs/antalis-api.md`); without them the task is unavailable. Password never logged. `ANTALIS_API_CUSTOMER_ID` / `ANTALIS_API_URL` optional |
 | `MATCHING_CONFIG` | no | defaults to `config/matching.yaml` (weights, thresholds, taxonomy, Voyage rate limits) |
 | `DATABASE_URL` | yes | SQLAlchemy URL, e.g. `postgresql+psycopg://scraper:scraper@localhost:5433/competitor_catalog` |
 | `TEST_DATABASE_URL` | tests | database whose schema the tests drop/recreate (default: `competitor_catalog_test` on the compose server) |
@@ -168,6 +169,20 @@ uv run catalog-scraper price-refresh --competitor antalis_fr --no-update-details
 * If a price table is present but cannot be fully parsed, the whole capture is rejected
   (item `failed`): no partial set of tiers and no fallback to the headline price is stored.
 
+### Operation C - `api-price-refresh` (Antalis customer prices)
+
+```bash
+uv run catalog-scraper antalis-api-check 402704 400875 --raw   # one enquiry, nothing stored
+uv run catalog-scraper api-price-refresh                         # all active Antalis products
+uv run catalog-scraper api-price-refresh --category HQ02947 --limit 200
+```
+
+* Asks the Antalis "Stock and Price Enquiry" web service (SOAP) for the prices of our customer
+  account, 100 products per enquiry, and appends them to `api_price_observations`. The scraped
+  web prices are kept as they are: a product then has both prices. No page is fetched, no
+  Scrape.do credit is used. Details, error codes and the open connectivity point:
+  `docs/antalis-api.md`.
+
 ### Inspection
 
 ```bash
@@ -193,6 +208,7 @@ uv run catalog-scraper match --competitor packdiscount_fr [--mode incremental|de
 ```
 
 * A **job** = one task (`catalog_sync` = operation A, `price_refresh` = operation B,
+  `api_price_refresh` = operation C, only for competitors with `options.api_pricing`,
   `matching` = §5) for one competitor. The database guarantees **at most one active job per competitor** (partial
   unique index on `worker_jobs`); a price refresh is refused until a full catalog sync
   finished (`competitors.last_full_catalog_at`).
@@ -402,6 +418,14 @@ what `--retry-failed` uses.
 mismatch) **and** full scope may set `status='missing'` on categories/products it did not
 see. Safety net: if more than 20 % of active products would be flagged, nothing is flagged
 unless `--allow-mass-missing` is given. A product seen again becomes `active` again.
+
+### `api_price_observations` (prices from a competitor pricing API)
+Append-only, one row per product and enquiry of `api_price_refresh` (Antalis customer prices),
+separate from the scraped web prices. `unit_price` excl. VAT for `price_quantity` `price_unit`
+(Antalis unit code), `discount_percent`, `line_amount` / `line_vat` / `line_total` for the
+`requested_quantity` of `requested_unit`, `available` (Y/N/P), `price_valid_until`; a line the API
+refused keeps `error_code` / `error_message` and no price; `details` holds availability lines and
+additional pricing. Exposed as `api_price` on products and `GET /products/{id}/api-prices`.
 
 ### `scrape_observations` (append-only price history)
 One row = one price observed for one product and one quantity tier at one moment.
