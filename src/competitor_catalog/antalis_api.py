@@ -53,7 +53,9 @@ ERROR_LABELS = {
     "0090": "Antalis back-end down",
 }
 NO_ERROR = "0000"
+NO_PRICE = "no_price"  # stored error code: the API answered without error but with no price (0)
 UNKNOWN_UNIT = "0005"
+ILLEGAL_QUANTITY = "0013"
 BACKEND_DOWN = "0090"
 # Additional pricing codes of France (doc table "Additional pricing").
 ADDITIONAL_PRICING_LABELS = {
@@ -168,15 +170,27 @@ class LinePrice:
     error_id: str
     availability: list[dict[str, Any]] = field(default_factory=list)
     additional_pricing: list[AdditionalPrice] = field(default_factory=list)
+    raw: dict[str, str | None] = field(default_factory=dict)  # every simple field of the answered row, as sent
 
     @property
     def ok(self) -> bool:
-        return self.error_id == NO_ERROR and self.unit_price is not None
+        """Priced: no error and a positive price. A zero price (with priceQty 0 and no unit, as
+        the API answers products it does not price for the account) is no price at all."""
+        return self.error_id == NO_ERROR and self.unit_price is not None and self.unit_price > 0
+
+    @property
+    def error_code(self) -> str | None:
+        """None when priced, else the API error code, or ``no_price`` for an error-free row without price."""
+        if self.ok:
+            return None
+        return self.error_id if self.error_id != NO_ERROR else NO_PRICE
 
     @property
     def error_label(self) -> str | None:
+        if self.ok:
+            return None
         if self.error_id == NO_ERROR:
-            return None if self.unit_price is not None else "no price in the answer"
+            return "no price in the answer" if self.unit_price is None else "no price returned (unit price 0)"
         return ERROR_LABELS.get(self.error_id, f"error {self.error_id}")
 
 
@@ -186,6 +200,7 @@ class EnquiryResult:
     error_id: str | None  # header error (0000 = none)
     lines: list[LinePrice]
     additional_pricing: list[AdditionalPrice] = field(default_factory=list)  # header level (lineNr 000)
+    raw_header: dict[str, str | None] = field(default_factory=dict)  # simple header fields, as sent
 
 
 # --------------------------------------------------------------------------- request
@@ -302,6 +317,7 @@ def parse_response(content: bytes) -> EnquiryResult:
                 error_id=(_text(_child(item, "errorID")) or NO_ERROR).strip().zfill(4),
                 availability=availability,
                 additional_pricing=additional + per_line_additional.get(line_nr, []),
+                raw=_leaves(item),
             )
         )
     header_error = _text(_child(output, "errorID"))
@@ -310,6 +326,7 @@ def parse_response(content: bytes) -> EnquiryResult:
         error_id=header_error.strip().zfill(4) if header_error else None,
         lines=lines,
         additional_pricing=header_additional,
+        raw_header=_leaves(output),
     )
 
 
@@ -333,6 +350,11 @@ def _items(array: etree._Element | None, deref) -> list[etree._Element]:
     if array is None:
         return []
     return [deref(c) for c in _children(deref(array))]
+
+
+def _leaves(node: etree._Element) -> dict[str, str | None]:
+    """Simple (childless) fields of a row by local name, raw text: kept for diagnosis."""
+    return {_local(c.tag): (c.text or "").strip() or None for c in _children(node) if not _children(c)}
 
 
 def _text(node: etree._Element | None) -> str | None:

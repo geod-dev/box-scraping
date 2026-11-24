@@ -62,6 +62,8 @@ class FakeApi:
         for nr, line in enumerate(lines, start=1):
             if line.order_unit == "BAD":
                 error, price = "0005", None
+            elif line.order_unit == "ZERO" or line.product_id == "Z0":  # what the real API does: 0, no error
+                error, price = "0000", Decimal(0)
             elif line.product_id in PRICES:
                 error, price = "0000", PRICES[line.product_id]
             else:
@@ -150,6 +152,22 @@ def test_prices_in_batches_and_stores_refusals(factory, config_dir):
     assert obs["ZZ"][0].error_message == "unknown product"
     assert result.counters["priced"] == 3 and result.counters["api_errors"] == 1
     assert result.counters["api_error_codes"] == {"0004": 1} and result.counters["unit_retries"] == 1
+
+
+def test_zero_price_is_no_price_and_is_asked_again_with_the_sales_unit(factory, config_dir):
+    competitor_id = setup_products(factory, config_dir, {"A1": "ZERO", "Z0": "ST"})
+    api = FakeApi()
+    result = run(factory, competitor_id, api)
+    # both answered 0 without error code: asked again with an empty unit and quantity 1
+    assert api.calls[1] == [EnquiryLine("A1", "", Decimal(1)), EnquiryLine("Z0", "", Decimal(1))]
+    obs = observations(factory)
+    assert obs["A1"][0].unit_price == Decimal("10.5") and obs["A1"][0].error_code is None
+    assert obs["A1"][0].details["first_attempt"]["error_code"] == "no_price"
+    zero = obs["Z0"][0]
+    assert zero.unit_price is None and zero.error_code == "no_price"
+    assert zero.error_message == "no price returned (unit price 0)"
+    assert zero.details["raw_line"] == {}  # fake answers carry no raw XML
+    assert result.counters["priced"] == 1 and result.counters["api_error_codes"] == {"no_price": 1}
 
 
 def test_failed_enquiry_makes_a_partial_run_and_selection_options(factory, config_dir):
@@ -246,3 +264,28 @@ def test_worker_job_and_http_api(factory, config_dir, monkeypatch):
             ]
             == "api_pricing_unsupported"
         )
+
+        # filter / sort / counts by latest API answer (A1 10.5, A2 2.25, ZZ refused)
+        def refs(**params):
+            items = client.get("/api/v1/products", params={"competitor": "toy", **params}).json()["items"]
+            return [p["catalog_reference"] for p in items]
+
+        assert sorted(refs(api_price="priced")) == ["A1", "A2"]
+        assert refs(api_price="not_priced") == ["ZZ"]
+        assert refs(api_price="never") == []
+        assert refs(sort="api_price", order="desc") == ["A1", "A2", "ZZ"]  # unpriced last
+        assert refs(sort="api_price", order="asc") == ["A2", "A1", "ZZ"]
+        facets = client.get("/api/v1/products/facets", params={"competitor": "toy"}).json()
+        assert {f["value"]: f["count"] for f in facets["api_prices"]} == {"priced": 2, "not_priced": 1, "never": 0}
+        assert client.get("/api/v1/products", params={"api_price": "bogus"}).status_code == 422
+
+        # a later answer wins: A1 now answered 0 -> not priced
+        with transaction(factory) as s:
+            a1 = s.scalar(select(Product).where(Product.catalog_reference == "A1"))
+            s.add(
+                ApiPriceObservation(
+                    product_id=a1.id, observed_at=utcnow(), source="test", error_code="no_price", unit_price=None
+                )
+            )
+        assert refs(api_price="priced") == ["A2"]
+        assert sorted(refs(api_price="not_priced")) == ["A1", "ZZ"]

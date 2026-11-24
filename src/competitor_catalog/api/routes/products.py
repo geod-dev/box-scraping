@@ -28,8 +28,46 @@ from competitor_catalog.matching import service as matching_service
 router = APIRouter(prefix="/products", tags=["products"], dependencies=[Depends(require_api_key)])
 
 SortKey = Literal[
-    "title", "reference", "brand", "created_at", "updated_at", "last_seen_at", "last_price_observed_at", "id"
+    "title",
+    "reference",
+    "brand",
+    "created_at",
+    "updated_at",
+    "last_seen_at",
+    "last_price_observed_at",
+    "api_price",
+    "id",
 ]
+ApiPriceState = Literal["priced", "not_priced", "never"]
+
+# Latest pricing API answer of the product (correlated subqueries on api_price_observations).
+_LATEST_API = (
+    select(ApiPriceObservation)
+    .where(ApiPriceObservation.product_id == Product.id)
+    .order_by(ApiPriceObservation.observed_at.desc(), ApiPriceObservation.id.desc())
+    .limit(1)
+    .correlate(Product)
+    .subquery()
+)
+# Price of one unit (unit_price / price_quantity); null when the API did not price the product.
+LATEST_API_UNIT_PRICE = (
+    select(_LATEST_API.c.unit_price / func.coalesce(func.nullif(_LATEST_API.c.price_quantity, 0), 1))
+    .where(_LATEST_API.c.unit_price > 0)
+    .scalar_subquery()
+)
+HAS_API_ANSWER = select(ApiPriceObservation.id).where(ApiPriceObservation.product_id == Product.id).exists()
+
+
+def api_price_condition(state: str):
+    """priced: the latest API answer has a price above 0; not_priced: asked, but the latest
+    answer has no price (refused, or 0); never: never asked."""
+    if state == "priced":
+        return LATEST_API_UNIT_PRICE.is_not(None)
+    if state == "not_priced":
+        return HAS_API_ANSWER & LATEST_API_UNIT_PRICE.is_(None)
+    return ~HAS_API_ANSWER
+
+
 SORTS = {
     "title": Product.title,
     "reference": Product.catalog_reference,
@@ -38,6 +76,7 @@ SORTS = {
     "updated_at": Product.updated_at,
     "last_seen_at": Product.last_seen_at,
     "last_price_observed_at": Product.last_price_observed_at,
+    "api_price": LATEST_API_UNIT_PRICE,
     "id": Product.id,
 }
 
@@ -68,6 +107,7 @@ def _filtered(
     reference: list[str] | None,
     has_price: bool | None,
     attr: list[str] | None,
+    api_price: str | None = None,
 ):
     stmt = select(Product)
     competitor_id = competitor_id_filter(session, competitor)
@@ -101,6 +141,8 @@ def _filtered(
     if has_price is not None:
         exists = select(ScrapeObservation.id).where(ScrapeObservation.product_id == Product.id).exists()
         stmt = stmt.where(exists if has_price else ~exists)
+    if api_price:
+        stmt = stmt.where(api_price_condition(api_price))
     for item in attr or []:
         key, sep, raw = item.partition(":")
         if not sep or not key:
@@ -121,11 +163,20 @@ def list_products(
     brand: Annotated[list[str] | None, Query(description="repeatable")] = None,
     reference: Annotated[list[str] | None, Query(description="catalog reference, repeatable")] = None,
     has_price: bool | None = None,
+    api_price: Annotated[
+        ApiPriceState | None,
+        Query(
+            description="latest answer of the pricing API (Antalis customer price): priced (a price above 0), "
+            "not_priced (asked, refused or 0), never (never asked)"
+        ),
+    ] = None,
     attr: Annotated[
         list[str] | None,
         Query(description="normalized attribute filter 'key:value', repeatable (e.g. length_mm:300, color:brun)"),
     ] = None,
-    sort: SortKey = "title",
+    sort: Annotated[
+        SortKey, Query(description="api_price: API price per unit; products without one come last")
+    ] = "title",
     order: Literal["asc", "desc"] = "asc",
 ):
     stmt = _filtered(
@@ -139,6 +190,7 @@ def list_products(
         reference=reference,
         has_price=has_price,
         attr=attr,
+        api_price=api_price,
     )
     column = SORTS[sort]
     stmt = stmt.order_by(column.desc().nulls_last() if order == "desc" else column.asc().nulls_last(), Product.id)
@@ -175,6 +227,7 @@ def product_facets(
     status: schemas.LifecycleStatus | None = None,
     brand: Annotated[list[str] | None, Query()] = None,
     attr: Annotated[list[str] | None, Query()] = None,
+    api_price: ApiPriceState | None = None,
     values_per_attribute: Annotated[int, Query(ge=1, le=200)] = 30,
 ):
     """Brands, statuses and normalized attribute values (with counts) of the products
@@ -190,6 +243,7 @@ def product_facets(
         reference=None,
         has_price=None,
         attr=attr,
+        api_price=api_price,
     )
     ids = stmt.with_only_columns(Product.id).subquery()
     total = session.scalar(select(func.count()).select_from(ids))
@@ -217,8 +271,20 @@ def product_facets(
         values = attributes.setdefault(key, [])
         if len(values) < values_per_attribute:
             values.append(schemas.FacetValue(value=value, count=n))
+    in_ids = Product.id.in_(select(ids.c.id))
+    api_prices = [
+        schemas.FacetValue(
+            value=state,
+            count=session.scalar(select(func.count()).select_from(Product).where(in_ids, api_price_condition(state))),
+        )
+        for state in ("priced", "not_priced", "never")
+    ]
     return schemas.ProductFacets(
-        total=total, brands=counts(Product.brand), statuses=counts(Product.status), attributes=attributes
+        total=total,
+        brands=counts(Product.brand),
+        statuses=counts(Product.status),
+        attributes=attributes,
+        api_prices=api_prices,
     )
 
 

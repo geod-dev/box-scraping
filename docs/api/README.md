@@ -219,6 +219,9 @@ both tasks with default options. A job also keeps its initial `estimate`.
   sheet, `ROL`, `KAR`, `ZBX`...), `discount_percent` off the list price, line totals for
   `requested_quantity`, `available` (Y/N/P); `error_code` set = the API did not price the product
   (`0004` unknown product...) and `unit_price` is null.
+  `GET /products?api_price=priced|not_priced|never` filters on the latest answer (priced = above 0;
+  not_priced = refused or 0), `sort=api_price` sorts by API price per unit (unpriced last), and
+  `GET /products/facets` counts the three states in `api_prices`.
 * **Runs**: one per executed operation (a job has `scrape_run_id`); **run items**: the
   outcome of every page (`succeeded`, `failed`, `not_found`, `no_price`, `skipped`) with
   `error_type`/`error_message`/`http_status`. `GET /run-items?status=failed` lists every

@@ -80,7 +80,22 @@ def test_parse_priced_and_refused_lines():
     ]
     assert first.additional_pricing[0].label == "Ouverture de rame"
     assert not unit_error.ok and unit_error.error_id == "0005" and unit_error.error_label == "unknown order unit"
+    assert unit_error.error_code == "0005" and first.error_code is None
+    assert first.raw["unitPrice"] == "92.35" and result.raw_header["currency"] == "EUR"
+    assert "detailRow" not in result.raw_header  # arrays are not raw leaves
     assert unknown.error_label == "unknown product" and unknown.unit_price is None
+
+
+def test_zero_price_without_error_is_no_price():
+    """The real API answers 0 (priceQty 0, no unit, no errorID) for products it does not price."""
+    xml = b"""<Envelope><Body><stockPriceCheckResponse><stockPriceOutput><detailRow><item>
+<lineNr>1</lineNr><productID>402704</productID><orderUnit>ZBX</orderUnit><quantity>1</quantity>
+<unitPrice>0</unitPrice><priceQty>0</priceQty><priceUnit/><materialPrice>0</materialPrice>
+</item></detailRow></stockPriceOutput></stockPriceCheckResponse></Body></Envelope>"""
+    line = parse_response(xml).lines[0]
+    assert not line.ok
+    assert line.error_code == "no_price" and line.error_label == "no price returned (unit price 0)"
+    assert line.raw["priceQty"] == "0" and line.raw["priceUnit"] is None
 
 
 def test_parse_multi_reference_encoding():

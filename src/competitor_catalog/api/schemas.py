@@ -693,6 +693,10 @@ class ProductFacets(BaseModel):
     brands: list[FacetValue]
     statuses: list[FacetValue]
     attributes: dict[str, list[FacetValue]] = Field(description="normalized attribute -> most frequent values")
+    api_prices: list[FacetValue] = Field(
+        default_factory=list,
+        description="products by latest pricing API answer: priced (above 0), not_priced (refused or 0), never",
+    )
 
 
 # --------------------------------------------------------------------------- runs

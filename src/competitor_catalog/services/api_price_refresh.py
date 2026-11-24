@@ -29,6 +29,8 @@ from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session, sessionmaker
 
 from competitor_catalog.antalis_api import (
+    ILLEGAL_QUANTITY,
+    NO_PRICE,
     UNKNOWN_UNIT,
     AntalisApiAuthError,
     AntalisApiCredentials,
@@ -48,6 +50,9 @@ log = logging.getLogger(__name__)
 
 SOURCE = "antalis_stock_price"
 STEP = "fetch_api_prices"
+# Answers asked again once with an empty unit (= the product's sales unit) and quantity 1: the
+# unit/quantity read on the e-shop page may not be the ones the API expects.
+RETRY_WITH_SALES_UNIT = (UNKNOWN_UNIT, ILLEGAL_QUANTITY, NO_PRICE)
 MAX_CONSECUTIVE_BATCH_FAILURES = 3
 
 
@@ -216,12 +221,15 @@ class ApiPriceRefresh:
         self.counters: Counter[str] = Counter()
         self.error_codes: Counter[str] = Counter()
         self.last_error: str | None = None
+        self.diagnostics: dict[str, Any] = {}  # samples kept in the job counters to diagnose answers
+        self._first_attempts: dict[int, dict[str, Any]] = {}  # product id -> first answer, when asked again
         self._last_request: float | None = None
 
     def snapshot(self) -> dict[str, Any]:
         data: dict[str, Any] = dict(self.counters)
         if self.error_codes:
             data["api_error_codes"] = dict(self.error_codes)
+        data.update(self.diagnostics)
         return data
 
     def run(self, options: ApiPriceRefreshOptions | None = None) -> ApiPriceRefreshResult:
@@ -290,8 +298,15 @@ class ApiPriceRefresh:
         retry: list[tuple[Product, EnquiryLine]] = []
         final: list[tuple[Product, EnquiryLine, LinePrice | None]] = []
         for product, line, answer in zip(batch, lines, answers, strict=True):
-            if answer is not None and answer.error_id == UNKNOWN_UNIT and line.order_unit:
-                retry.append((product, EnquiryLine(line.product_id, "", Decimal(1))))
+            default = EnquiryLine(line.product_id, "", Decimal(1))
+            if answer is not None and answer.error_code in RETRY_WITH_SALES_UNIT and line != default:
+                retry.append((product, default))
+                self._first_attempts[product.id] = {
+                    "order_unit": line.order_unit or None,
+                    "quantity": str(line.quantity),
+                    "error_code": answer.error_code,
+                    "raw_line": answer.raw,
+                }
             else:
                 final.append((product, line, answer))
         if retry:
@@ -314,7 +329,23 @@ class ApiPriceRefresh:
                     self.counters["priced"] += 1
                 else:
                     self.counters["api_errors"] += 1
-                    self.error_codes[answer.error_id] += 1
+                    self.error_codes[answer.error_code] += 1
+        unmatched = [line.product_id for _, line, answer in final if answer is None]
+        if unmatched:
+            log.warning(
+                "%d requested product(s) not found in the answer (e.g. %s); the answer holds %d line(s): %s",
+                len(unmatched),
+                unmatched[:5],
+                len(result.lines),
+                [(a.line_nr, a.product_id) for a in result.lines[:5]],
+            )
+            if "unmatched_sample" not in self.diagnostics:
+                self.diagnostics["unmatched_sample"] = {
+                    "requested": unmatched[:5],
+                    "answered": [{"line_nr": a.line_nr, "product_id": a.product_id} for a in result.lines[:5]],
+                    "answer_lines": len(result.lines),
+                    "header": result.raw_header,
+                }
         return True
 
     @staticmethod
@@ -347,6 +378,12 @@ class ApiPriceRefresh:
             details["order_additional_pricing"] = [a.as_dict() for a in result.additional_pricing]
         if answer.order_unit and answer.order_unit != line.order_unit:
             details["answered_order_unit"] = answer.order_unit
+        first = self._first_attempts.pop(product.id, None)
+        if first is not None:  # asked again with the sales unit and quantity 1
+            details["first_attempt"] = first
+        if not answer.ok:  # what the API sent, to understand why there is no price
+            details["raw_line"] = answer.raw
+            details["raw_header"] = result.raw_header
         currency = (result.currency or "").strip().upper() or None
         return ApiPriceObservation(
             product_id=product.id,
@@ -365,7 +402,7 @@ class ApiPriceRefresh:
             discount_percent=answer.discount,
             available=answer.available,
             price_valid_until=answer.price_valid_till,
-            error_code=None if answer.ok else answer.error_id,
+            error_code=answer.error_code,
             error_message=answer.error_label,
             details=details,
         )
