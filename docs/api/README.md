@@ -46,6 +46,7 @@ a test fails when the committed file is out of date.
   | 409 | `worker_busy` | the competitor already has an active job (`details.job_id`) |
   | 409 | `catalog_required` | price refresh or matching refused: no full catalog sync yet (products not parsed) |
   | 409 | `matching_reference` / `reference_catalog_required` / `reference_missing` / `matching_not_configured` | matching refused: the competitor is the reference (Antalis) / Antalis has no full catalog sync / Antalis not in database / no `VOYAGE_API_KEY` on the server |
+  | 409 | `ai_review_not_configured` | Jev review refused: no `TYPESAFE_API_KEY` on the server |
   | 409 | `api_pricing_unsupported` / `api_pricing_not_configured` | API price refresh refused: the competitor has no pricing API / no `ANTALIS_API_USER`, `ANTALIS_API_PASSWORD` on the server |
   | 409 | `competitor_disabled` / `competitor_not_configured` | competitor cannot run jobs |
   | 409 | `worker_idle` | stop/pause/resume while the competitor has no active job |
@@ -84,6 +85,7 @@ one **task**:
 | `catalog_sync` | crawls every category/listing page, then every product page: creates/updates categories and products (details, characteristics, images) and records current prices; at the end of a complete full sync, products no longer listed are flagged `missing` | no active job |
 | `price_refresh` | visits the known product pages (one request per page: products sharing a page, such as carton.fr variants, cost one), records their current prices and re-parses their details from the same page (no extra request; `update_details: false` = prices only). Fast: no category crawl | no active job **and** a full catalog sync was done (`last_full_catalog_at` set) |
 | `api_price_refresh` | Antalis only (competitors with `options.api_pricing`; absent from `worker.tasks` otherwise): asks the Antalis pricing web service for the prices of our customer account, 100 products per request, and stores them as `api_price` (`GET /products/{id}/api-prices`), next to the scraped prices, which are kept. No page fetched, no credit. Options: `category`, `references`, `skip_fresh_hours`, `include_missing`, `limit` | no active job, a full catalog sync, credentials set on the server |
+| `ai_review` | Jev (TypeSafe) reviews the matches in `needs_review`: each one is sent with the product and its 5 best candidates; Jev validates or rejects it alone when certain enough (`decided_by: "bot:jev-latest"`, `decided_by_bot: true`), else it stays for a human with Jev's suggestion as an `ai_reviewed` event in its history. Options: `product_ids`, `category_id`, `limit`, `threshold` (0.5-1, default 0.75), `dry_run`. No page fetched, no credit | not the reference catalog, no active job, `TYPESAFE_API_KEY` set on the server |
 | `matching` | associates the competitor's products with Antalis products (see [Product matching](#product-matching)); no web page is fetched | not Antalis itself, no active job, a full catalog sync of the competitor **and** of Antalis, `VOYAGE_API_KEY` set on the server |
 
 Rules enforced by the server (also by the database):

@@ -12,7 +12,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 T = TypeVar("T")
 
-JobTask = Literal["catalog_sync", "price_refresh", "matching", "api_price_refresh"]
+JobTask = Literal["catalog_sync", "price_refresh", "matching", "api_price_refresh", "ai_review"]
 JobStatus = Literal["queued", "running", "paused", "succeeded", "partial", "failed", "cancelled", "interrupted"]
 WorkerState = Literal["idle", "queued", "running", "pausing", "paused", "resuming", "stopping"]
 LifecycleStatus = Literal["active", "missing"]
@@ -25,7 +25,7 @@ ROLE_DESCRIPTION = (
 NotificationLevel = Literal["info", "success", "warning", "error"]
 MatchStatus = Literal["auto_matched", "needs_review", "no_match", "validated", "rejected", "deprecated"]
 MatchingMode = Literal["incremental", "deprecated", "all"]
-MatchEventType = Literal["computed", "recomputed", "validated", "rejected", "deprecated", "reset"]
+MatchEventType = Literal["computed", "recomputed", "validated", "rejected", "deprecated", "reset", "ai_reviewed"]
 DeprecationReason = Literal[
     "product_changed",
     "antalis_product_changed",
@@ -43,6 +43,7 @@ TaskRefusal = Literal[
     "reference_catalog_required",
     "api_pricing_unsupported",
     "api_pricing_not_configured",
+    "ai_review_not_configured",
 ]
 RunOperation = Literal["catalog_discovery", "price_refresh"]
 RunStatus = Literal["running", "succeeded", "partial", "failed", "aborted"]
@@ -148,6 +149,35 @@ class ApiPriceRefreshJobIn(BaseModel):
     options: ApiPriceRefreshOptionsIn = Field(default_factory=ApiPriceRefreshOptionsIn)
 
 
+class AiReviewOptionsIn(BaseModel):
+    """Options of a Jev review of the matches waiting for a human (``needs_review``). Leave everything
+    empty to review the whole queue of the competitor."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    product_ids: list[int] = Field(
+        default_factory=list,
+        max_length=5000,
+        description="only these competitor products (their match must be needs_review)",
+    )
+    category_id: int | None = Field(None, description="only the products of this category and its sub-categories")
+    limit: int | None = Field(None, ge=1, description="at most N matches, best engine score first")
+    threshold: float = Field(
+        0.75,
+        ge=0.5,
+        le=1,
+        description="probability Jev needs to decide alone: validate when its choice and 'a candidate is the same "
+        "product' are both >= threshold; reject when 'none' is >= threshold and 'a candidate is the same product' "
+        "<= 1 - threshold. Otherwise the match stays for a human with Jev's suggestion in its history",
+    )
+    dry_run: bool = Field(False, description="ask Jev and record its suggestions, decide nothing")
+
+
+class AiReviewJobIn(BaseModel):
+    task: Literal["ai_review"]
+    options: AiReviewOptionsIn = Field(default_factory=AiReviewOptionsIn)
+
+
 class MatchingOptionsIn(BaseModel):
     """Options of a matching run against the reference catalog (Antalis)."""
 
@@ -177,7 +207,8 @@ class MatchingJobIn(BaseModel):
 
 
 JobIn = Annotated[
-    CatalogSyncJobIn | PriceRefreshJobIn | MatchingJobIn | ApiPriceRefreshJobIn, Field(discriminator="task")
+    CatalogSyncJobIn | PriceRefreshJobIn | MatchingJobIn | ApiPriceRefreshJobIn | AiReviewJobIn,
+    Field(discriminator="task"),
 ]
 
 
@@ -798,6 +829,7 @@ class MatchListItem(BaseModel):
     dimensions_compared: bool
     decision_reasons: list[ReasonOut]
     decided_by: str | None
+    decided_by_bot: bool = Field(False, description="decided by a bot (decided_by 'bot:<model>', e.g. Jev review)")
     decided_at: datetime | None
     decision_comment: str | None
     manual_choice: bool = Field(description="validated with another product than the engine's proposal")

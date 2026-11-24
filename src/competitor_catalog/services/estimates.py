@@ -45,6 +45,7 @@ EMBEDDING_TOKENS_PER_TEXT = 100  # measured: title + description of a packaging 
 MATCH_SECONDS_PER_PRODUCT = 0.02
 # Pricing API (Antalis): one SOAP enquiry prices a batch of products (not measured yet).
 API_ENQUIRY_SECONDS = 3.0
+AI_REVIEW_SECONDS = 2.0  # one TypeSafe Jev request (not measured yet)
 
 
 @dataclass
@@ -151,6 +152,8 @@ def estimate_job(
         return estimate_matching(session, competitor_id, config, options, matching_config)
     if task == "api_price_refresh":
         return estimate_api_prices(session, competitor_id, config, options)
+    if task == "ai_review":
+        return estimate_ai_review(session, competitor_id, options)
     spr, spr_basis = seconds_per_request(session, competitor_id, config)
     estimate = Estimate(task=task, seconds_per_request=round(spr, 2), basis=[spr_basis])
     if task == "catalog_sync":
@@ -375,6 +378,27 @@ def competitor_has_full_catalog(session: Session, competitor_id: int) -> bool:
             .limit(1)
         )
         is not None
+    )
+
+
+def estimate_ai_review(session: Session, competitor_id: int, options: dict[str, Any]) -> Estimate:
+    """Jev review: one TypeSafe request per match, a few in parallel; no page, no credit."""
+    from competitor_catalog.matching import ai_review
+
+    matches = ai_review.review_options_count(session, competitor_id, options)
+    spr = AI_REVIEW_SECONDS / ai_review.PARALLEL_REQUESTS
+    return Estimate(
+        task="ai_review",
+        products=matches,
+        requests=matches,
+        seconds_per_request=round(spr, 2),
+        seconds=round(matches * spr),
+        credits=0,
+        basis=[
+            f"{matches} match(es) waiting for a review selected by the options",
+            f"one Jev request per match, {ai_review.PARALLEL_REQUESTS} in parallel "
+            f"(~{AI_REVIEW_SECONDS:.0f} s each, assumed)",
+        ],
     )
 
 

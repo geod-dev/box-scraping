@@ -62,6 +62,7 @@ uv run catalog-scraper price-refresh --competitor antalis_fr
 | `SCRAPEDO_API_KEY` | yes (network commands) | Scrape.do token. Read from the environment only, never logged (see §6). |
 | `VOYAGE_API_KEY` | matching | Voyage AI key (embeddings). Without it matching is disabled (`matching_not_configured`). Never logged. |
 | `ANTALIS_API_USER`, `ANTALIS_API_PASSWORD` | API prices | Antalis pricing API (task `api_price_refresh`, see `docs/antalis-api.md`); without them the task is unavailable. Password never logged. `ANTALIS_API_CUSTOMER_ID` / `ANTALIS_API_URL` optional |
+| `TYPESAFE_API_KEY` | Jev review | TypeSafe key for the automatic review of matches by Jev (task `ai_review`); without it the task is unavailable. Never logged. `TYPESAFE_MODEL` defaults to `jev-latest` |
 | `MATCHING_CONFIG` | no | defaults to `config/matching.yaml` (weights, thresholds, taxonomy, Voyage rate limits) |
 | `DATABASE_URL` | yes | SQLAlchemy URL, e.g. `postgresql+psycopg://scraper:scraper@localhost:5433/competitor_catalog` |
 | `TEST_DATABASE_URL` | tests | database whose schema the tests drop/recreate (default: `competitor_catalog_test` on the compose server) |
@@ -209,7 +210,7 @@ uv run catalog-scraper match --competitor packdiscount_fr [--mode incremental|de
 
 * A **job** = one task (`catalog_sync` = operation A, `price_refresh` = operation B,
   `api_price_refresh` = operation C, only for competitors with `options.api_pricing`,
-  `matching` = §5) for one competitor. The database guarantees **at most one active job per competitor** (partial
+  `matching` = §5, `ai_review` = Jev review of the matches waiting for a human, §5) for one competitor. The database guarantees **at most one active job per competitor** (partial
   unique index on `worker_jobs`); a price refresh is refused until a full catalog sync
   finished (`competitors.last_full_catalog_at`).
 * The worker process claims queued jobs (`SKIP LOCKED`), runs each in its own thread with
@@ -620,6 +621,25 @@ reruns only embed changed texts. Without a payment method Voyage drops to 3 RPM 
 (~1 h per 6000 new products): lower the config values accordingly.
 
 ---
+
+### Automatic review by Jev (task `ai_review`)
+
+`src/competitor_catalog/matching/ai_review.py`. For each match in `needs_review`, TypeSafe's Jev
+(`jev-latest`, `POST https://api.typesafe.ai/v1/systemone`) receives the competitor product and its
+5 best usable candidates (excluded candidates and products already rejected by a reviewer are left
+out). Each product comes with its title, brand, category path, description (1 200 characters),
+characteristics, normalized attributes and web price, and each candidate with what the engine
+computed (scores, compared measures, features, differences, review flags). The match API's JSON
+alone is not enough: it holds the engine's view but not the descriptions, characteristics and prices.
+
+Two questions per request: a Choice `decision` (`candidate_1`..`candidate_5` or `none`) and a
+companion Noul `any_match` ("is one of the candidates the same product?"). With `threshold`
+(default 0.75): validate candidate k when its probability and `any_match` are both >= threshold;
+reject when `none` >= threshold and `any_match` <= 1 - threshold; otherwise the match stays for a
+human. Applied decisions go through the normal validate/reject with `decided_by = bot:jev-latest`
+(`decided_by_bot` in the API, `?decided_by_bot=true` filter). Every answer is kept as an
+`ai_reviewed` event of the match (probabilities, outcome, threshold, model). `dry_run` records the
+suggestions only. A match decided or recomputed while Jev was answering is left untouched.
 
 ## 6. Scrape.do integration
 

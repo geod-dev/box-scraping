@@ -38,6 +38,7 @@ from competitor_catalog.db.models import (
     WorkerJob,
 )
 from competitor_catalog.matching import service
+from competitor_catalog.matching.ai_review import BOT_PREFIX, is_bot
 from competitor_catalog.matching.engine import Candidate, build_doc
 from competitor_catalog.matching.service import MatchingError, MatchingRuntime
 from competitor_catalog.services import jobs as job_service
@@ -140,6 +141,7 @@ def _item_fields(m: ProductMatch, briefs: dict, keys: dict, config_hash: str | N
         "dimensions_compared": m.dimensions_compared,
         "decision_reasons": m.decision_reasons or [],
         "decided_by": m.decided_by,
+        "decided_by_bot": is_bot(m.decided_by),
         "decided_at": m.decided_at,
         "decision_comment": m.decision_comment,
         "manual_choice": m.manual_choice,
@@ -484,6 +486,7 @@ def _filtered(
     decided: bool | None,
     manual_choice: bool | None,
     reason: list[str] | None,
+    decided_by_bot: bool | None = None,
     deprecated_reason: list[str] | None,
     dimensions_compared: bool | None,
     product_status: str | None,
@@ -535,6 +538,12 @@ def _filtered(
         stmt = stmt.where(ProductMatch.decided_at.is_not(None))
     elif decided is False:
         stmt = stmt.where(ProductMatch.decided_at.is_(None))
+    if decided_by_bot is True:
+        stmt = stmt.where(ProductMatch.decided_by.startswith(BOT_PREFIX, autoescape=True))
+    elif decided_by_bot is False:
+        stmt = stmt.where(
+            or_(ProductMatch.decided_by.is_(None), ~ProductMatch.decided_by.startswith(BOT_PREFIX, autoescape=True))
+        )
     if manual_choice is not None:
         stmt = stmt.where(ProductMatch.manual_choice.is_(manual_choice))
     if reason:
@@ -580,7 +589,10 @@ class ListFilters:
         ] = None,
         min_score: Annotated[float | None, Query(ge=0, le=100)] = None,
         max_score: Annotated[float | None, Query(ge=0, le=100)] = None,
-        decided: Annotated[bool | None, Query(description="true = decided by a human")] = None,
+        decided: Annotated[bool | None, Query(description="true = decided by a human or a bot")] = None,
+        decided_by_bot: Annotated[
+            bool | None, Query(description="true = decided by a bot (Jev review), false = not by a bot")
+        ] = None,
         manual_choice: Annotated[bool | None, Query(description="validated with another product")] = None,
         reason: ReasonQuery = None,
         dimensions_compared: bool | None = None,
@@ -595,6 +607,7 @@ class ListFilters:
             "min_score": min_score,
             "max_score": max_score,
             "decided": decided,
+            "decided_by_bot": decided_by_bot,
             "manual_choice": manual_choice,
             "reason": reason,
             "dimensions_compared": dimensions_compared,

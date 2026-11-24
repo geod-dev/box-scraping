@@ -167,6 +167,8 @@ def competitor_detail(
                 continue
             if task == "api_price_refresh" and not api_pricing.supports_api_pricing(config):
                 continue
+            if task == "ai_review" and (matching is None or competitor.key == matching.config.reference_competitor):
+                continue
             options = job_service.normalize_options(task, {})
             estimates[task] = schemas.EstimateOut(
                 **estimate_job(

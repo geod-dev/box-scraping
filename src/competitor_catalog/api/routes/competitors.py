@@ -40,6 +40,7 @@ REFUSAL_STATUS = {
     "nothing_to_retry": 409,
     "api_pricing_unsupported": 409,
     "api_pricing_not_configured": 409,
+    "ai_review_not_configured": 409,
 }
 JobBody = Annotated[
     schemas.JobIn,

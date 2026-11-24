@@ -32,6 +32,7 @@ def main(argv: list[str] | None = None) -> int:
     register_secret(settings.scrapedo_api_key)
     register_secret(settings.voyage_api_key)
     register_secret(os.environ.get("ANTALIS_API_PASSWORD"))
+    register_secret(os.environ.get("TYPESAFE_API_KEY"))
     configure_logging(args.log_level or settings.log_level)
     return int(args.func(args, settings) or 0)
 

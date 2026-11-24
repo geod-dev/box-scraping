@@ -43,6 +43,7 @@ from competitor_catalog.db.models import (
 )
 from competitor_catalog.db.session import transaction
 from competitor_catalog.http.base import Fetcher
+from competitor_catalog.matching import ai_review
 from competitor_catalog.matching import service as matching_service
 from competitor_catalog.matching.embeddings import EmbeddingError
 from competitor_catalog.matching.service import MatchingOptions, MatchingRun, MatchingRuntime
@@ -56,12 +57,13 @@ from competitor_catalog.services.runs import RunCancelled, RunInterrupted, RunOb
 
 log = logging.getLogger(__name__)
 
-TASKS = ("catalog_sync", "price_refresh", "matching", "api_price_refresh")
+TASKS = ("catalog_sync", "price_refresh", "matching", "api_price_refresh", "ai_review")
 TASK_LABELS = {
     "catalog_sync": "Catalog sync",
     "price_refresh": "Price refresh",
     "matching": "Product matching",
     "api_price_refresh": "API price refresh",
+    "ai_review": "Jev match review",
 }
 STEP_LABELS = {
     "queued": "Waiting for the worker",
@@ -71,6 +73,7 @@ STEP_LABELS = {
     "select_products": "Selecting products",
     "refresh_prices": "Refreshing product prices",
     "fetch_api_prices": "Fetching customer prices from the pricing API",
+    "ai_review": "Reviewing matches with Jev (TypeSafe)",
     "detect_changes": "Detecting changed products (obsolete matches)",
     "embed": "Computing embeddings (Voyage AI)",
     "match": "Scoring candidates against the reference catalog",
@@ -82,12 +85,14 @@ TASK_STEPS = {
     "price_refresh": ("refresh_prices",),
     "matching": ("detect_changes", "embed", "match", "finalize"),
     "api_price_refresh": ("fetch_api_prices",),
+    "ai_review": ("ai_review",),
 }
 OPTION_CLASSES = {
     "catalog_sync": CatalogSyncOptions,
     "price_refresh": PriceRefreshOptions,
     "matching": MatchingOptions,
     "api_price_refresh": ApiPriceRefreshOptions,
+    "ai_review": ai_review.AiReviewOptions,
 }
 # Default for catalog syncs started by the API: products whose details were synced less
 # than 48 h ago (e.g. by an interrupted previous run) are confirmed without being refetched.
@@ -138,7 +143,7 @@ def normalize_options(task: str, options: dict[str, Any] | None) -> dict[str, An
 
 def build_options(
     task: str, options: dict[str, Any]
-) -> CatalogSyncOptions | PriceRefreshOptions | MatchingOptions | ApiPriceRefreshOptions:
+) -> CatalogSyncOptions | PriceRefreshOptions | MatchingOptions | ApiPriceRefreshOptions | ai_review.AiReviewOptions:
     cls = OPTION_CLASSES[task]
     allowed = {f.name for f in fields(cls)}
     return cls(**{k: v for k, v in options.items() if k in allowed})
@@ -173,6 +178,8 @@ def allowed_tasks(
             result[task] = code
         elif task == "api_price_refresh" and (code := api_pricing.refusal(competitor)):
             result[task] = code
+        elif task == "ai_review" and (code := ai_review_refusal(competitor, matching)):
+            result[task] = code
         elif busy:
             result[task] = "worker_busy"
         elif task in ("price_refresh", "api_price_refresh") and competitor.last_full_catalog_at is None:
@@ -202,6 +209,8 @@ def enqueue_job(
         raise JobRequestError(code, f"{competitor.key}: {matching_service.REFUSALS[code]}")
     if task == "api_price_refresh" and (code := api_pricing.refusal(competitor)):
         raise JobRequestError(code, f"{competitor.key}: {api_pricing.REFUSALS[code]}")
+    if task == "ai_review" and (code := ai_review_refusal(competitor, matching)):
+        raise JobRequestError(code, f"{competitor.key}: {AI_REVIEW_REFUSALS[code]}")
     if task in ("price_refresh", "api_price_refresh") and competitor.last_full_catalog_at is None:
         raise JobRequestError(
             "catalog_required", f"{competitor.key}: a full catalog sync must succeed before a price refresh"
@@ -234,6 +243,20 @@ def enqueue_job(
     except IntegrityError:
         raise JobRequestError("worker_busy", f"{competitor.key} already has an active job") from None
     return job
+
+
+AI_REVIEW_REFUSALS = {
+    "ai_review_not_configured": "Jev review is not configured on the server (TYPESAFE_API_KEY)",
+    "matching_reference": "the reference catalog is not matched",
+}
+
+
+def ai_review_refusal(competitor: Competitor, matching: MatchingRuntime | None) -> str | None:
+    if not ai_review.api_key():
+        return "ai_review_not_configured"
+    if matching is not None and competitor.key == matching.config.reference_competitor:
+        return "matching_reference"
+    return None
 
 
 def _check_retry_run(session: Session, competitor: Competitor, task: str, options: dict[str, Any]) -> None:
@@ -691,7 +714,8 @@ class JobObserver(RunObserver):
             is_estimate = embed["goal"] is None or match["goal"] is None
             total = embed_total + match_total
         else:
-            info = self.steps["fetch_api_prices" if self.task == "api_price_refresh" else "refresh_prices"]
+            step = {"api_price_refresh": "fetch_api_prices", "ai_review": "ai_review"}.get(self.task, "refresh_prices")
+            info = self.steps[step]
             done_total = info["done"]
             total = info["goal"] if info["goal"] is not None else self.estimate.requests
             is_estimate = info["goal"] is None
@@ -847,6 +871,21 @@ def run_job(
                 competitor_options=config.matching,
             ).run()
             observer.counters = result.counters
+        elif task == "ai_review":
+            key = ai_review.api_key()
+            if key is None or matching is None:
+                code = "ai_review_not_configured"
+                raise ai_review.AiReviewError(code, AI_REVIEW_REFUSALS[code])
+            fetcher = ai_review.JevClient(key, model=ai_review.model_name())  # closed below like a fetcher
+            result = ai_review.AiReviewRun(
+                factory, job.competitor_id, matching.config, fetcher.ask, observer, model=fetcher.model, job_id=job_id
+            ).run(build_options(task, options))
+            observer.counters = {
+                **result.counters,
+                "jev_requests": fetcher.requests,
+                "input_tokens": fetcher.input_tokens,
+                "output_tokens": fetcher.output_tokens,
+            }
         elif task == "api_price_refresh":
             pricing = api_pricing.pricing_config(config)
             fetcher = api_pricing.make_client(pricing)  # closed below like a fetcher
@@ -866,7 +905,7 @@ def run_job(
                 build_options(task, options)
             )
         status = result.status
-        if task == "api_price_refresh":
+        if task in ("api_price_refresh", "ai_review"):
             error = result.error
         elif status == "failed" and task != "matching":
             with transaction(factory) as session:
@@ -881,6 +920,8 @@ def run_job(
         status, error = "failed", f"{exc.code}: {exc.message}"
     except AntalisApiAuthError as exc:
         status, error = "failed", f"pricing API: {exc}"
+    except ai_review.AiReviewError as exc:
+        status, error = "failed", f"{exc.code}: {exc.message}"
     except api_pricing.ApiPricingError as exc:
         status, error = "failed", f"{exc.code}: {exc.message}"
     except EmbeddingError as exc:  # Voyage refused (key, quota) or stayed unavailable
@@ -989,6 +1030,18 @@ def _summary(job: WorkerJob, run: ScrapeRun | None, observer: JobObserver | None
             f"{c.get('needs_review', 0)} to review, {c.get('no_match', 0)} without match), "
             f"{c.get('deprecated_detected', 0)} obsolete detected, {c.get('embedding_tokens', 0)} embedding tokens"
         )
+    if job.task == "ai_review" and observer is not None and observer.counters:
+        c = observer.counters
+        parts.append(
+            f"{c.get('selected', 0)} matches reviewed by Jev: {c.get('validated', 0)} validated, "
+            f"{c.get('rejected', 0)} rejected, {c.get('undecided', 0)} left for a human"
+            + (
+                f", {c.get('suggested_validate', 0) + c.get('suggested_reject', 0)} suggestions (dry run)"
+                if c.get("suggested_validate") or c.get("suggested_reject")
+                else ""
+            )
+            + f", {c.get('failed', 0)} failed"
+        )
     if job.task == "api_price_refresh" and observer is not None and observer.counters:
         c = observer.counters
         codes = c.get("api_error_codes") or {}
@@ -1015,6 +1068,8 @@ def _summary(job: WorkerJob, run: ScrapeRun | None, observer: JobObserver | None
 def _estimate_text(estimate: Estimate) -> str:
     if estimate.task == "matching":
         return f"{estimate.products} product(s) to match, ~{_duration(estimate.seconds or 0)}"
+    if estimate.task == "ai_review":
+        return f"{estimate.products} match(es) to review with Jev, ~{_duration(estimate.seconds or 0)}"
     if estimate.task == "api_price_refresh":
         return (
             f"{estimate.products} product(s) in {estimate.requests} API enquiries, "

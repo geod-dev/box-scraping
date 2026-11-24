@@ -93,7 +93,7 @@ def test_worker_lifecycle_through_the_api(client, worker):
     assert r.status_code == 409 and r.json()["error"]["code"] == "catalog_required"
 
     detail = client.get("/api/v1/competitors/toy").json()
-    assert set(detail["estimates"]) == {"catalog_sync", "price_refresh", "matching"}
+    assert set(detail["estimates"]) == {"catalog_sync", "price_refresh", "matching", "ai_review"}
 
     r = client.post("/api/v1/competitors/toy/worker/start", json={"task": "catalog_sync"})
     assert r.status_code == 202, r.text
