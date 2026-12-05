@@ -1,0 +1,9 @@
+# Read by the Shopware Deployment Helper (vendor/bin/shopware-deployment-helper run),
+# which the `init` service runs on every deployment.
+deployment:
+  hooks:
+    # First installation only: French translations (storefront + administration),
+    # French is then the shop language (INSTALL_LOCALE=fr-FR, INSTALL_CURRENCY=EUR).
+    post-install:
+      - title: Install the French translations
+        script: bin/console translation:install --locales fr-FR

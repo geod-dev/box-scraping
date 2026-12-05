@@ -1,0 +1,6 @@
+shopware:
+    # The "admin worker" processes the message queue from an open administration tab. In
+    # production the `worker` and `scheduler` services of docker-compose.coolify.yml do it
+    # (SHOPWARE_ADMIN_WORKER=0); in local development (compose.yaml, no worker) it stays on.
+    admin_worker:
+        enable_admin_worker: '%env(bool:SHOPWARE_ADMIN_WORKER)%'
