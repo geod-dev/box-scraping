@@ -23,6 +23,10 @@ export type TaskOptions = {
   // Matching.
   mode?: MatchingMode;
   reembed?: boolean;
+  // Shop export: these catalog references (Antalis product numbers), publish, overwrite prices.
+  references?: string[];
+  activate?: boolean;
+  updatePrices?: boolean;
 };
 
 // Category names by id, null when the category no longer exists (see lib/job-categories).
@@ -55,4 +59,5 @@ export const TASK_LABELS: Record<TaskName, string> = {
   matching: "Matching",
   api_price_refresh: "API prices",
   ai_review: "Jev review",
+  shop_export: "Shop export",
 };

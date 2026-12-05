@@ -12,7 +12,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 T = TypeVar("T")
 
-JobTask = Literal["catalog_sync", "price_refresh", "matching", "api_price_refresh", "ai_review"]
+JobTask = Literal["catalog_sync", "price_refresh", "matching", "api_price_refresh", "ai_review", "shop_export"]
 JobStatus = Literal["queued", "running", "paused", "succeeded", "partial", "failed", "cancelled", "interrupted"]
 WorkerState = Literal["idle", "queued", "running", "pausing", "paused", "resuming", "stopping"]
 LifecycleStatus = Literal["active", "missing"]
@@ -44,6 +44,8 @@ TaskRefusal = Literal[
     "api_pricing_unsupported",
     "api_pricing_not_configured",
     "ai_review_not_configured",
+    "shop_export_unsupported",
+    "shop_export_not_configured",
 ]
 RunOperation = Literal["catalog_discovery", "price_refresh"]
 RunStatus = Literal["running", "succeeded", "partial", "failed", "aborted"]
@@ -178,6 +180,35 @@ class AiReviewJobIn(BaseModel):
     options: AiReviewOptionsIn = Field(default_factory=AiReviewOptionsIn)
 
 
+class ShopExportOptionsIn(BaseModel):
+    """Options of an export of scraped products to the shop (Shopware). Give the Antalis references
+    to export (the products must have been scraped), a category, or both."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    references: list[str] = Field(
+        default_factory=list, max_length=5000, description="catalog references (Antalis product numbers) to export"
+    )
+    category: str | None = Field(None, description="category id, external id or URL (whole subtree)")
+    limit: int | None = Field(None, ge=1)
+    include_missing: bool = Field(False, description="also export products no longer seen on the site")
+    activate: bool = Field(
+        False,
+        description="make the exported products visible and buyable; otherwise new products are created inactive "
+        "and products already in the shop keep their state",
+    )
+    update_prices: bool = Field(
+        False,
+        description="also overwrite the shop price of products already in the shop with the scraped price "
+        "(new products always get it as a placeholder)",
+    )
+
+
+class ShopExportJobIn(BaseModel):
+    task: Literal["shop_export"]
+    options: ShopExportOptionsIn = Field(default_factory=ShopExportOptionsIn)
+
+
 class MatchingOptionsIn(BaseModel):
     """Options of a matching run against the reference catalog (Antalis)."""
 
@@ -207,7 +238,7 @@ class MatchingJobIn(BaseModel):
 
 
 JobIn = Annotated[
-    CatalogSyncJobIn | PriceRefreshJobIn | MatchingJobIn | ApiPriceRefreshJobIn | AiReviewJobIn,
+    CatalogSyncJobIn | PriceRefreshJobIn | MatchingJobIn | ApiPriceRefreshJobIn | AiReviewJobIn | ShopExportJobIn,
     Field(discriminator="task"),
 ]
 

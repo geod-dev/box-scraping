@@ -81,7 +81,7 @@ def get_worker(key: str, session: SessionDep, matching: MatchingDep):
     "/{key}/worker/start",
     response_model=schemas.JobOut,
     status_code=202,
-    summary="Start the worker on a task (catalog_sync, price_refresh, matching or api_price_refresh)",
+    summary="Start the worker on a task (the body says which task, with its options)",
     responses={409: {"model": schemas.ErrorResponse}, 422: {"model": schemas.ErrorResponse}},
 )
 def start_worker(key: str, body: JobBody, session: SessionDep, configs: ConfigsDep, matching: MatchingDep):

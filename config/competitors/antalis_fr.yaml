@@ -45,6 +45,16 @@ options:
     request_interval_seconds: 0  # no rate limit on this API
     timeout_seconds: 120
     max_attempts: 3
+  # Export of scraped products to the shop (Shopware, shop/ of the repository): task shop_export.
+  # The shop and its credentials come from SHOPWARE_URL / SHOPWARE_CLIENT_ID / SHOPWARE_CLIENT_SECRET.
+  shop_export:
+    enabled: true
+    category_skip_levels: 1      # "Packaging et Machines d'emballage" is not created: its children are top level
+    tax_rate: 20                 # VAT of the exported products
+    product_number_prefix: ""    # shop product number = prefix + Antalis reference
+    upload_documents: true       # technical sheets (PDF) stored in the shop, linked from the description
+    timeout_seconds: 120
+    max_attempts: 3
   # pageDataModel.category_type_id placeholder used by sector pages (not a real id).
   ignored_category_external_ids: [HQ00000]
   # Some products (machines...) show no price, only "Demander à être rappelé", while their

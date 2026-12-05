@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from decimal import Decimal
 from pathlib import Path
@@ -33,6 +34,7 @@ def main(argv: list[str] | None = None) -> int:
     register_secret(settings.voyage_api_key)
     register_secret(os.environ.get("ANTALIS_API_PASSWORD"))
     register_secret(os.environ.get("TYPESAFE_API_KEY"))
+    register_secret(os.environ.get("SHOPWARE_CLIENT_SECRET"))
     configure_logging(args.log_level or settings.log_level)
     return int(args.func(args, settings) or 0)
 
@@ -71,6 +73,23 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--include-missing", action="store_true")
     s.add_argument("--limit", type=int)
     s.set_defaults(func=cmd_api_price_refresh)
+
+    s = sub.add_parser(
+        "shop-export", help="OPERATION D: export scraped products (images, texts, characteristics...) to the shop"
+    )
+    s.add_argument("reference", nargs="*", help="catalog reference (Antalis product number), e.g. 503623")
+    s.add_argument("--competitor", default="antalis_fr")
+    s.add_argument("--file", type=Path, help="file of references (one per line, or separated by commas/spaces)")
+    s.add_argument("--category", help="category id, external id or URL (whole subtree)")
+    s.add_argument("--limit", type=int)
+    s.add_argument("--include-missing", action="store_true", help="also products no longer seen on the site")
+    s.add_argument("--activate", action="store_true", help="make the exported products visible and buyable")
+    s.add_argument("--update-prices", action="store_true", help="also overwrite the price of products in the shop")
+    s.set_defaults(func=cmd_shop_export)
+
+    s = sub.add_parser("shop-setup", help="prepare the shop for the export (French VAT and texts, custom fields)")
+    s.add_argument("--competitor", default="antalis_fr")
+    s.set_defaults(func=cmd_shop_setup)
 
     s = sub.add_parser("catalog-sync", help="OPERATION A: discover categories/products and sync details + prices")
     s.add_argument("--competitor", required=True)
@@ -293,6 +312,50 @@ def cmd_api_price_refresh(args: argparse.Namespace, settings: Any) -> int:
         client.close()
     print(json.dumps({"status": result.status, "error": result.error, **result.counters}, indent=2))
     return 0 if result.status == "succeeded" else 2
+
+
+def read_references(values: list[str], file: Path | None) -> list[str]:
+    """References from the command line and/or a file: one per line, or separated by commas/spaces/semicolons."""
+    text = " ".join(values)
+    if file is not None:
+        text += " " + file.read_text(encoding="utf-8")
+    return list(dict.fromkeys(r for r in re.split(r"[\s,;]+", text) if r))
+
+
+def cmd_shop_export(args: argparse.Namespace, settings: Any) -> int:
+    from competitor_catalog.services.shop_export import ShopExport, ShopExportOptions, export_config, make_client
+
+    ctx = build_context(settings, args.competitor)
+    config = export_config(ctx.config)
+    if not config.enabled:
+        print(f"{args.competitor} is not exported to the shop (options.shop_export)")
+        return 1
+    references = read_references(args.reference, args.file)
+    if not references and not args.category and not args.limit:
+        print("give references, --file, --category or --limit (refusing to export the whole catalog by accident)")
+        return 1
+    options = ShopExportOptions(
+        references=references,
+        category=args.category,
+        limit=args.limit,
+        include_missing=args.include_missing,
+        activate=args.activate,
+        update_prices=args.update_prices,
+    )
+    with make_client(config) as client:
+        result = ShopExport(ctx.factory, ctx.competitor_id, client, config).run(options)
+    print(json.dumps({"status": result.status, "error": result.error, **result.counters}, indent=2, default=str))
+    return 0 if result.status == "succeeded" else 2
+
+
+def cmd_shop_setup(args: argparse.Namespace, settings: Any) -> int:
+    from competitor_catalog.services.shop_export import ensure_shop_setup, export_config, make_client
+
+    config = export_config(load_competitor_config(settings.competitor_config_dir, args.competitor))
+    with make_client(config) as client:
+        context = ensure_shop_setup(client, config)
+    print("\n".join(f"- {c}" for c in context.changes) or "nothing to change: the shop is ready")
+    return 0
 
 
 def cmd_catalog_sync(args: argparse.Namespace, settings: Any) -> int:

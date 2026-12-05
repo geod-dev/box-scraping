@@ -46,6 +46,7 @@ MATCH_SECONDS_PER_PRODUCT = 0.02
 # Pricing API (Antalis): one SOAP enquiry prices a batch of products (not measured yet).
 API_ENQUIRY_SECONDS = 3.0
 AI_REVIEW_SECONDS = 2.0  # one TypeSafe Jev request (not measured yet)
+SHOP_EXPORT_SECONDS = 3.0  # one product: sync calls + the shop downloading its images (measured locally ~2-3 s)
 
 
 @dataclass
@@ -154,6 +155,8 @@ def estimate_job(
         return estimate_api_prices(session, competitor_id, config, options)
     if task == "ai_review":
         return estimate_ai_review(session, competitor_id, options)
+    if task == "shop_export":
+        return estimate_shop_export(session, competitor_id, options)
     spr, spr_basis = seconds_per_request(session, competitor_id, config)
     estimate = Estimate(task=task, seconds_per_request=round(spr, 2), basis=[spr_basis])
     if task == "catalog_sync":
@@ -447,3 +450,22 @@ def count_price_refresh_selection(session: Session, competitor_id: int, options:
     )
     subquery = stmt.subquery()
     return session.scalar(select(func.count(func.distinct(subquery.c.url))))
+
+
+def estimate_shop_export(session: Session, competitor_id: int, options: dict[str, Any]) -> Estimate:
+    """Shop export: a few Admin API calls per product, no page and no Scrape.do credit."""
+    from competitor_catalog.services import shop_export
+
+    products = shop_export.count_selection(session, competitor_id, options)
+    return Estimate(
+        task="shop_export",
+        products=products,
+        requests=products,
+        seconds_per_request=SHOP_EXPORT_SECONDS,
+        seconds=round(products * SHOP_EXPORT_SECONDS),
+        credits=0,
+        basis=[
+            f"{products} scraped product(s) selected by the options",
+            f"~{SHOP_EXPORT_SECONDS:.0f} s per product (API calls + the shop downloading the images, assumed)",
+        ],
+    )

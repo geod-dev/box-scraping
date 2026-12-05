@@ -14,7 +14,7 @@ export type CategoryStatus = "active" | "missing";
 // categories (promotions, pallet sales...); it can sit below a main category.
 export type CategoryRole = "main" | "extra";
 export type ProductStatus = "active" | "missing";
-export type TaskName = "catalog_sync" | "price_refresh" | "matching" | "api_price_refresh" | "ai_review";
+export type TaskName = "catalog_sync" | "price_refresh" | "matching" | "api_price_refresh" | "ai_review" | "shop_export";
 export type JobStatus =
   | "queued"
   | "running"
@@ -48,7 +48,9 @@ export type TaskUnavailableReason =
   | "reference_catalog_required"
   | "api_pricing_unsupported"
   | "api_pricing_not_configured"
-  | "ai_review_not_configured";
+  | "ai_review_not_configured"
+  | "shop_export_unsupported"
+  | "shop_export_not_configured";
 
 export type Health = {
   status: "ok" | "degraded";

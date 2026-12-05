@@ -15,6 +15,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Spinner } from "@/components/ui/spinner";
+import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { CategoryOption } from "@/lib/categories";
@@ -26,7 +27,7 @@ import type { Estimate, MatchingMode, TaskName } from "@/lib/types";
 // options of the task, and a live estimate of what it costs. Starting reports the new job in
 // a toast; a refusal (worker busy...) stays in the dialog with a link to the blocking job.
 
-type Scope = "all" | "category" | "retry";
+type Scope = "all" | "category" | "retry" | "references";
 
 export type TaskDialogProps = {
   competitorKey: string;
@@ -44,6 +45,7 @@ const TITLES: Record<TaskName, string> = {
   matching: "Match with Antalis",
   api_price_refresh: "Fetch prices from the API",
   ai_review: "Review matches with Jev",
+  shop_export: "Send products to the shop",
 };
 
 const DESCRIPTIONS: Record<TaskName, string> = {
@@ -54,6 +56,8 @@ const DESCRIPTIONS: Record<TaskName, string> = {
     "Sends each match waiting for a review, with the product and its 5 best Antalis candidates, to TypeSafe's Jev model. When Jev is certain enough it validates or rejects the match itself (decided by bot:jev-latest); otherwise the match stays for a human with Jev's suggestion in its history.",
   api_price_refresh:
     "Asks the competitor's pricing API for the prices of our customer account, many products per request. Stored next to the web prices, which are kept. No web page is fetched, no scraping credit.",
+  shop_export:
+    "Creates or updates the products in the shop (Shopware) with everything scraped: title, descriptions, images, technical sheets, characteristics (as filterable properties), brand, weight, dimensions, minimum quantity and step, categories. Products must have been scraped first. No scraping credit.",
 };
 
 const SCOPE_HINTS: Record<TaskName, Partial<Record<Scope, string>>> = {
@@ -75,6 +79,10 @@ const SCOPE_HINTS: Record<TaskName, Partial<Record<Scope, string>>> = {
     all: "Every active product of the competitor.",
     category: "Only the products of the category and its sub-categories.",
   },
+  shop_export: {
+    references: "Paste the references from a spreadsheet: one per line, or separated by commas or spaces.",
+    category: "Every scraped product of the category and its sub-categories.",
+  },
   matching: {
     all: "Every product of the competitor, against the whole Antalis catalog.",
     category: "Only the products of the category and its sub-categories, against the whole Antalis catalog.",
@@ -82,6 +90,11 @@ const SCOPE_HINTS: Record<TaskName, Partial<Record<Scope, string>>> = {
 };
 
 const ESTIMATE_DELAY_MS = 400;
+
+// References pasted from a spreadsheet: one per line, or separated by commas, semicolons or spaces.
+function parseReferences(text: string): string[] {
+  return [...new Set(text.split(/[\s,;]+/).filter(Boolean))];
+}
 
 // Empty field: undefined; otherwise a non-negative number, or NaN when it is not one.
 function numberField(value: string, integer = true): number | undefined {
@@ -101,7 +114,7 @@ export function TaskDialog({
 }: TaskDialogProps & { open: boolean; onOpenChange: (open: boolean) => void }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
-  const [scope, setScope] = useState<Scope>(category ? "category" : "all");
+  const [scope, setScope] = useState<Scope>(category ? "category" : task === "shop_export" ? "references" : "all");
   const [categoryId, setCategoryId] = useState<number | null>(category?.id ?? null);
   const [categories, setCategories] = useState<CategoryOption[] | null>(null);
   const [retryRunId, setRetryRunId] = useState("");
@@ -116,15 +129,25 @@ export function TaskDialog({
   const [includeMissing, setIncludeMissing] = useState(false);
   const [threshold, setThreshold] = useState("");
   const [dryRun, setDryRun] = useState(false);
+  const [referencesText, setReferencesText] = useState("");
+  const [activate, setActivate] = useState(false);
+  const [updatePrices, setUpdatePrices] = useState(false);
   const [estimate, setEstimate] = useState<{ key: string; data: Estimate | null; error: string | null } | null>(null);
   const [error, setError] = useState<{ message: string; jobId?: number } | null>(null);
   const requestId = useRef(0);
 
-  const scopes: { value: Scope; label: string }[] = [
-    { value: "all", label: "Whole catalog" },
-    { value: "category", label: "One category" },
-    ...(task === "matching" || task === "api_price_refresh" || task === "ai_review" ? [] : [{ value: "retry" as const, label: "Failed pages of a run" }]),
-  ];
+  const scopes: { value: Scope; label: string }[] =
+    task === "shop_export"
+      ? [
+          { value: "references", label: "A list of references" },
+          { value: "category", label: "One category" },
+        ]
+      : [
+          { value: "all", label: "Whole catalog" },
+          { value: "category", label: "One category" },
+          ...(task === "matching" || task === "api_price_refresh" || task === "ai_review" ? [] : [{ value: "retry" as const, label: "Failed pages of a run" }]),
+        ];
+  const references = parseReferences(referencesText);
 
   // The options, or what is wrong with the form.
   function readOptions(): { options: TaskOptions } | { invalid: string } {
@@ -140,6 +163,16 @@ export function TaskDialog({
       return { options };
     }
     if (task === "matching") return { options: { ...options, mode, reembed } };
+    if (task === "shop_export") {
+      if (scope === "references") {
+        if (references.length === 0) return { invalid: "Paste the references to export." };
+        if (references.length > 5000) return { invalid: "At most 5000 references per export." };
+        options.references = references;
+      }
+      const max = numberField(limit);
+      if (Number.isNaN(max) || max === 0) return { invalid: "Advanced options: the number of products must be at least 1." };
+      return { options: { ...options, limit: max, includeMissing, activate, updatePrices } };
+    }
     if (task === "ai_review") {
       const max = numberField(limit);
       const certainty = threshold.trim() === "" ? undefined : Number(threshold);
@@ -248,6 +281,21 @@ export function TaskDialog({
                   ))}
                 </ToggleGroup>
                 {scope === "category" ? <CategoryPicker options={categories} value={categoryId} onChange={setCategoryId} /> : null}
+                {scope === "references" ? (
+                  <div className="space-y-1">
+                    <Textarea
+                      value={referencesText}
+                      onChange={(e) => setReferencesText(e.target.value)}
+                      placeholder={"503623\n402704\n400875"}
+                      rows={6}
+                      className="font-mono text-sm"
+                      aria-label="Antalis references to export"
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      {references.length === 0 ? "No reference yet." : `${references.length} reference${references.length > 1 ? "s" : ""}`}
+                    </p>
+                  </div>
+                ) : null}
                 {scope === "retry" ? (
                   <Input type="number" min={1} inputMode="numeric" value={retryRunId} onChange={(e) => setRetryRunId(e.target.value)} placeholder="Run id, e.g. 42" aria-label="Run to retry" />
                 ) : null}
@@ -304,6 +352,16 @@ export function TaskDialog({
                     <NumberField id="skip-fresh" label="Skip products priced by the API less than … hours ago" value={skipFreshHours} onChange={setSkipFreshHours} placeholder="None" step="any" />
                     <NumberField id="limit" label="At most … products" value={limit} onChange={setLimit} placeholder="All" />
                     <CheckField id="include-missing" checked={includeMissing} onChange={setIncludeMissing} label="Include the products flagged missing" />
+                  </>
+                ) : null}
+                {task === "shop_export" ? (
+                  <>
+                    <CheckField id="activate" checked={activate} onChange={setActivate} label="Publish the products: visible and buyable in the shop" />
+                    {!activate ? <p className="text-xs text-muted-foreground">New products are created hidden, with the Antalis price as a placeholder; products already in the shop keep their state.</p> : null}
+                    <CheckField id="update-prices" checked={updatePrices} onChange={setUpdatePrices} label="Overwrite the shop price with the scraped Antalis price" />
+                    {updatePrices ? <p className="text-xs text-amber-700">Prices set in the shop for these products are replaced.</p> : null}
+                    <CheckField id="include-missing" checked={includeMissing} onChange={setIncludeMissing} label="Include the products flagged missing" />
+                    <NumberField id="limit" label="At most … products" value={limit} onChange={setLimit} placeholder="All" />
                   </>
                 ) : null}
                 {task === "matching" ? (

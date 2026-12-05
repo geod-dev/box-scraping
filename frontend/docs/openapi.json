@@ -297,7 +297,7 @@
         "tags": [
           "competitors & workers"
         ],
-        "summary": "Start the worker on a task (catalog_sync, price_refresh, matching or api_price_refresh)",
+        "summary": "Start the worker on a task (the body says which task, with its options)",
         "description": "Queues a job; the worker process picks it up within a few seconds.\n\nRefusals (HTTP 409): ``worker_busy`` (the competitor already has a queued/running job,\nwhatever its task), ``catalog_required`` (price refresh or matching before any full\ncatalog sync), ``competitor_disabled``; matching only: ``matching_reference`` (the\nreference catalog itself), ``reference_catalog_required``, ``reference_missing``,\n``matching_not_configured`` (no VOYAGE_API_KEY).",
         "operationId": "start_worker_api_v1_competitors__key__worker_start_post",
         "security": [
@@ -339,6 +339,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/AiReviewJobIn"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ShopExportJobIn"
                   }
                 ],
                 "examples": [
@@ -623,6 +626,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/AiReviewJobIn"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ShopExportJobIn"
                   }
                 ],
                 "examples": [
@@ -714,7 +720,8 @@
                     "price_refresh",
                     "matching",
                     "api_price_refresh",
-                    "ai_review"
+                    "ai_review",
+                    "shop_export"
                   ],
                   "type": "string"
                 },
@@ -8993,7 +9000,8 @@
               "price_refresh",
               "matching",
               "api_price_refresh",
-              "ai_review"
+              "ai_review",
+              "shop_export"
             ],
             "title": "Task"
           },
@@ -9246,7 +9254,8 @@
               "price_refresh",
               "matching",
               "api_price_refresh",
-              "ai_review"
+              "ai_review",
+              "shop_export"
             ],
             "title": "Task"
           },
@@ -10395,7 +10404,9 @@
                   "reference_catalog_required",
                   "api_pricing_unsupported",
                   "api_pricing_not_configured",
-                  "ai_review_not_configured"
+                  "ai_review_not_configured",
+                  "shop_export_unsupported",
+                  "shop_export_not_configured"
                 ]
               },
               {
@@ -13837,6 +13848,82 @@
         ],
         "title": "RunOut"
       },
+      "ShopExportJobIn": {
+        "properties": {
+          "task": {
+            "type": "string",
+            "const": "shop_export",
+            "title": "Task"
+          },
+          "options": {
+            "$ref": "#/components/schemas/ShopExportOptionsIn"
+          }
+        },
+        "type": "object",
+        "required": [
+          "task"
+        ],
+        "title": "ShopExportJobIn"
+      },
+      "ShopExportOptionsIn": {
+        "properties": {
+          "references": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 5000,
+            "title": "References",
+            "description": "catalog references (Antalis product numbers) to export"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category",
+            "description": "category id, external id or URL (whole subtree)"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          },
+          "include_missing": {
+            "type": "boolean",
+            "title": "Include Missing",
+            "description": "also export products no longer seen on the site",
+            "default": false
+          },
+          "activate": {
+            "type": "boolean",
+            "title": "Activate",
+            "description": "make the exported products visible and buyable; otherwise new products are created inactive and products already in the shop keep their state",
+            "default": false
+          },
+          "update_prices": {
+            "type": "boolean",
+            "title": "Update Prices",
+            "description": "also overwrite the shop price of products already in the shop with the scraped price (new products always get it as a placeholder)",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ShopExportOptionsIn",
+        "description": "Options of an export of scraped products to the shop (Shopware). Give the Antalis references\nto export (the products must have been scraped), a category, or both."
+      },
       "SignalOut": {
         "properties": {
           "cosine": {
@@ -14072,7 +14159,9 @@
                   "reference_catalog_required",
                   "api_pricing_unsupported",
                   "api_pricing_not_configured",
-                  "ai_review_not_configured"
+                  "ai_review_not_configured",
+                  "shop_export_unsupported",
+                  "shop_export_not_configured"
                 ]
               },
               {

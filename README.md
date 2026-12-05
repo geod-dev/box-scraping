@@ -1,5 +1,26 @@
 # Competitor catalog scraper
 
+## Repository layout
+
+One repository, three independent parts (each with its own dependencies, README and Dockerfile):
+
+| folder | what | stack | local port |
+|---|---|---|---|
+| `/` (root) | the scraper: API + worker (this README) | Python, FastAPI, PostgreSQL | 8000 |
+| [`frontend/`](frontend/README.md) | the scraper console (dashboard), client of the API | Next.js 16 | 3000 |
+| [`shop/`](shop/README.md) | the e-shop: storefront, administration (`/admin`), Admin API | Shopware 6.7 (PHP), MariaDB | 8000 in its own compose (dev) |
+
+The scraper feeds the shop: **operation D** (`shop-export`, task `shop_export`) creates or
+updates shop products from scraped Antalis products. Stocks from the Antalis API and prices
+computed from the competitor prices are still to be built.
+
+`frontend/` was its own repository (`scraping-frontend`) until 2026-12-05; it was imported
+with its history by `git subtree add` (its old commits are in `git log`, with their files at the
+paths they had in the old repository). The backend `.dockerignore` leaves `frontend/` and
+`shop/` out of the backend image.
+
+---
+
 Scrapes competitor e-shops (**Antalis France**, packaging sector, from its HTML; **Packdiscount
 France**, from its JSON API; **Cenpac France**, from its Intershop JSON navigation and its variant
 web pages; **carton.fr**, from its HTML, where one product page holds several variants) through the
@@ -183,6 +204,51 @@ uv run catalog-scraper api-price-refresh --category HQ02947 --limit 200
   web prices are kept as they are: a product then has both prices. No page is fetched, no
   Scrape.do credit is used. Details, error codes and the open connectivity point:
   `docs/antalis-api.md`.
+
+### Operation D - `shop-export` (scraped products to the shop)
+
+```bash
+uv run catalog-scraper shop-setup                                  # once: French VAT/texts, custom fields
+uv run catalog-scraper shop-export 503623 402704 400875            # these Antalis references
+uv run catalog-scraper shop-export --file refs.txt --activate      # a list (lines, commas or spaces), published
+uv run catalog-scraper shop-export --category HQ02947 --limit 50
+```
+
+Also a worker job (task `shop_export`, dashboard: **Send to the shop** on the Antalis page, where
+the references are pasted from a spreadsheet). For each product, everything the scraper knows
+goes to the shop (Shopware, `shop/`), through its Admin API:
+
+| scraped | in the shop |
+|---|---|
+| title, short + long description | name, description (HTML), SEO title/description |
+| images | product images, downloaded by the shop from the Antalis URLs (cover = first) |
+| technical sheets (PDF, `extra.documents`) | shop media, linked from the description ("Documentation") |
+| characteristics (`attributes`) | **properties**: specifications table of the product page, filters of the category pages |
+| category path | shop categories (`options.shop_export.category_skip_levels` top levels skipped) |
+| brand (except "Sans marque") | manufacturer |
+| weight, dimensions (`normalized_attributes`) | weight (kg), length/width/height (mm) |
+| sales unit (`extra.price_unit`) | minimum quantity, quantity step, pack unit ("unité") |
+| "Livraison en 24/48H" | delivery time 1-2 days |
+| reference, URL | product number (+ `product_number_prefix`), custom fields `antalis_*` |
+
+* **Idempotent**: shop ids are derived from the Antalis data (`shopware.stable_id`), so exporting
+  again updates the same records; images and sheets already stored are not downloaded again; the
+  categories, properties and images a product no longer has are unlinked.
+* **What the export owns**: texts, images, properties, categories of the product are rewritten
+  on every export. Categories, property values and brands that already exist in the shop are
+  only linked, never renamed: edit them freely in the shop admin.
+* **What the shop owns**: price and visibility. A new product is created **inactive**, with the
+  latest scraped Antalis price as a placeholder (excl. VAT, 0 when never priced);
+  `--activate` publishes, `--update-prices` overwrites the price of existing products.
+* References not in the scraped catalog are listed (`not_found_references`) and make the job
+  `partial`; scrape them first. An image the shop cannot download is skipped (counted
+  `media_failed`, retried by the next export).
+* `shop-setup` (also run at the start of every export, idempotent): French VAT rates (20, 10,
+  5.5, 2.1 %), French snippet set on the storefront domains, the Antalis custom fields, the delivery
+  time, and 100 000 as maximum quantity of a cart line (Shopware's default 100 is too low).
+* Configuration: `options.shop_export` of the competitor YAML; environment `SHOPWARE_URL`,
+  `SHOPWARE_CLIENT_ID`, `SHOPWARE_CLIENT_SECRET` (an integration: shop admin > Settings > System >
+  Integrations, administrator role). Without them the task is listed as unavailable.
 
 ### Inspection
 

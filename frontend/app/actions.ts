@@ -11,6 +11,8 @@ import type { BannedCategory, Estimate, Job, MatchingMode, RerunResult, TaskName
 // scraper API with the server-side key, and returns a result the UI can display.
 
 const KEY_PATTERN = /^[a-z0-9_-]{1,64}$/;
+// A catalog reference (Antalis product number) of a shop export.
+const REFERENCE_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 const MODES: readonly MatchingMode[] = ["incremental", "deprecated", "all"];
 
 function isPositiveInt(value: unknown): value is number {
@@ -105,6 +107,24 @@ function taskOptions(task: TaskName, o: TaskOptions): { options: Record<string, 
         category: o.categoryId !== undefined ? String(o.categoryId) : undefined,
         skip_fresh_hours: o.skipFreshHours,
         include_missing: o.includeMissing === true ? true : undefined,
+        limit: o.limit,
+      },
+    };
+  }
+  if (task === "shop_export") {
+    if (o.retryFailedRunId !== undefined) return { error: "A shop export has no failed pages to retry." };
+    if (o.limit !== undefined && !isPositiveInt(o.limit)) return { error: "Invalid number of products." };
+    const references = o.references ?? [];
+    if (!Array.isArray(references) || references.length > 5000 || !references.every((r) => typeof r === "string" && REFERENCE_PATTERN.test(r)))
+      return { error: "Invalid references: up to 5000 Antalis product numbers (letters, digits, - _ .)." };
+    if (references.length === 0 && o.categoryId === undefined) return { error: "Give the references to export, or a category." };
+    return {
+      options: {
+        references: references.length ? references : undefined,
+        category: o.categoryId !== undefined ? String(o.categoryId) : undefined,
+        include_missing: o.includeMissing === true ? true : undefined,
+        activate: o.activate === true ? true : undefined,
+        update_prices: o.updatePrices === true ? true : undefined,
         limit: o.limit,
       },
     };
