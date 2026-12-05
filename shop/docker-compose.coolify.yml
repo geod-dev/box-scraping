@@ -109,6 +109,8 @@ services:
   worker:
     <<: *shop
     entrypoint: ["php", "bin/console", "messenger:consume", "async", "low_priority", "--time-limit=300", "--memory-limit=512M"]
+    healthcheck:  # the base image probes the web server, which this service does not run
+      disable: true
     depends_on:
       init:
         condition: service_completed_successfully
@@ -117,6 +119,8 @@ services:
   scheduler:
     <<: *shop
     entrypoint: ["php", "bin/console", "scheduled-task:run"]
+    healthcheck:  # the base image probes the web server, which this service does not run
+      disable: true
     depends_on:
       init:
         condition: service_completed_successfully
