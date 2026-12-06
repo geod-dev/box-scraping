@@ -1,23 +1,9 @@
 "use client";
 
-import { useEffect } from "react";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { ErrorPanel } from "@/components/error-panel";
 
-export default function GlobalError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
-  useEffect(() => {
-    console.error(error);
-  }, [error]);
-
-  return (
-    <Card className="mx-auto mt-16 max-w-lg items-center px-8 py-8 text-center">
-      <p className="text-sm font-semibold tracking-wide text-destructive uppercase">Something went wrong</p>
-      <h1 className="text-xl font-semibold">This page could not be displayed</h1>
-      <p className="text-sm text-muted-foreground">The scraper API may be busy or unreachable. Try again in a moment.</p>
-      {error.digest ? <p className="font-mono text-xs text-muted-foreground">Reference: {error.digest}</p> : null}
-      <Button size="lg" onClick={() => reset()}>
-        Try again
-      </Button>
-    </Card>
-  );
+// Errors outside the console layout (sign-in page). Console pages have their own boundary,
+// inside the layout, so the sidebar stays: app/(console)/error.tsx.
+export default function RootError(props: { error: Error & { digest?: string }; reset: () => void }) {
+  return <ErrorPanel {...props} />;
 }

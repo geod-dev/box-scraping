@@ -1,4 +1,7 @@
 const LOCALE = "en-GB";
+// Every date of the console is shown in Paris time (the team and the schedules are in France),
+// on the server and in the browser alike.
+export const TIME_ZONE = "Europe/Paris";
 
 export function formatNumber(value: number | null | undefined): string {
   if (value === null || value === undefined || Number.isNaN(value)) return "—";
@@ -17,6 +20,7 @@ export function formatDateTime(value: string | null | undefined): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   return new Intl.DateTimeFormat(LOCALE, {
+    timeZone: TIME_ZONE,
     day: "2-digit",
     month: "short",
     year: "numeric",

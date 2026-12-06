@@ -211,11 +211,13 @@ export async function unbanCategory(input: { banId: number; scrape: boolean; unb
 
 export async function workerControl(input: { key: string; action: "pause" | "resume" | "stop" }): Promise<ActionResult> {
   if (!KEY_PATTERN.test(input.key)) return { ok: false, message: "Invalid competitor key." };
+  if (!["pause", "resume", "stop"].includes(input.action)) return { ok: false, message: "Unknown action." };
   return run(() => apiFetch(`/competitors/${input.key}/worker/${input.action}`, { method: "POST" }));
 }
 
 export async function jobControl(input: { id: number; action: "pause" | "resume" | "cancel" }): Promise<ActionResult> {
   if (!isPositiveInt(input.id)) return { ok: false, message: "Invalid job id." };
+  if (!["pause", "resume", "cancel"].includes(input.action)) return { ok: false, message: "Unknown action." };
   return run(() => apiFetch(`/jobs/${input.id}/${input.action}`, { method: "POST" }));
 }
 
@@ -327,7 +329,7 @@ function recurrenceBody(r: RecurrenceInput): { body: Record<string, unknown> } |
   if (!UNITS.includes(r.unit)) return { error: "Unknown unit." };
   if (r.atTime && !TIME_PATTERN.test(r.atTime)) return { error: "Time: HH:MM." };
   const weekdays = r.weekdays ?? [];
-  if (!weekdays.every((d) => Number.isInteger(d) && d >= 0 && d <= 6)) return { error: "Invalid weekdays." };
+  if (!Array.isArray(weekdays) || !weekdays.every((d) => Number.isInteger(d) && d >= 0 && d <= 6)) return { error: "Invalid weekdays." };
   if (r.dayOfMonth != null && !(Number.isInteger(r.dayOfMonth) && r.dayOfMonth >= 1 && r.dayOfMonth <= 31)) return { error: "Day of the month: 1 to 31." };
   if (r.startsAt && Number.isNaN(Date.parse(r.startsAt))) return { error: "Invalid start date." };
   return {
@@ -424,7 +426,8 @@ function pricingBody(s: PricingSettings): { body: PricingSettings } | { error: s
     ["VAT", s.vat_percent],
   ];
   for (const [label, value] of decimals) {
-    if (value !== null && !DECIMAL_PATTERN.test(String(value).trim())) return { error: `${label}: enter a number (dot as decimal separator).` };
+    if (value === null && label === "Maximum margin") continue;
+    if (typeof value !== "string" || !DECIMAL_PATTERN.test(value.trim())) return { error: `${label}: enter a number (dot as decimal separator).` };
   }
   if (!["cheapest", "median", "average"].includes(s.reference)) return { error: "Unknown reference price." };
   if (s.mode !== "rule" && s.mode !== "formula") return { error: "Unknown pricing mode." };
@@ -482,8 +485,8 @@ export async function previewPricing(input: PricingPreviewInput): Promise<Action
         settings,
         search: input.search?.trim().slice(0, 200) || undefined,
         rule: input.rule,
-        with_competitors: input.withCompetitors,
-        sort: input.sort ?? "reference",
+        with_competitors: typeof input.withCompetitors === "boolean" ? input.withCompetitors : undefined,
+        sort: input.sort && ["reference", "margin", "vs_list", "change"].includes(input.sort) ? input.sort : "reference",
         offset: isCount(input.offset) ? input.offset : 0,
         limit: isPositiveInt(input.limit) && input.limit <= 500 ? input.limit : 50,
       },

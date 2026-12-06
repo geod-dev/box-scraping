@@ -69,7 +69,6 @@ export type Health = {
     started_at?: string | null;
     heartbeat_at?: string | null;
     running_jobs?: number[];
-    auto_schedule?: boolean;
   };
 };
 

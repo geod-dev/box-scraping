@@ -1,23 +1,31 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { SESSION_COOKIE, constantTimeEqual, sessionToken } from "@/lib/auth";
+import { SESSION_COOKIE, gateMode, verifySessionToken } from "@/lib/auth";
 
-// Optional password gate for the whole dashboard.
-// Enabled only when DASHBOARD_PASSWORD is set, so local development stays open.
-// Requests without a valid session cookie are redirected to /login.
+// Password gate of the whole console (DASHBOARD_PASSWORD; see lib/auth.ts for the modes).
+// Pages without a valid session are redirected to /login, /api/* routes answer 401. The API
+// client checks the session again on the server (lib/session.ts), so this is not the only lock.
 
 export async function proxy(request: NextRequest) {
-  const expected = process.env.DASHBOARD_PASSWORD;
-  if (!expected) return NextResponse.next();
+  const { pathname } = request.nextUrl;
+  if (pathname === "/healthz") return NextResponse.next();
 
-  if (request.nextUrl.pathname === "/login") return NextResponse.next();
-
-  const session = request.cookies.get(SESSION_COOKIE)?.value;
-  if (session && constantTimeEqual(session, await sessionToken(expected))) {
-    return NextResponse.next();
+  const mode = gateMode();
+  if (mode === "open") return NextResponse.next();
+  if (mode === "closed") {
+    return new NextResponse("The console is locked: set DASHBOARD_PASSWORD (or DASHBOARD_AUTH=off behind another gate).", {
+      status: 503,
+      headers: { "Content-Type": "text/plain; charset=utf-8" },
+    });
   }
 
+  if (pathname === "/login") return NextResponse.next();
+  if (await verifySessionToken(request.cookies.get(SESSION_COOKIE)?.value)) return NextResponse.next();
+
+  if (pathname.startsWith("/api/")) {
+    return NextResponse.json({ ok: false, message: "Sign in first." }, { status: 401 });
+  }
   const login = new URL("/login", request.url);
-  login.searchParams.set("next", request.nextUrl.pathname + request.nextUrl.search);
+  login.searchParams.set("next", pathname + request.nextUrl.search);
   return NextResponse.redirect(login);
 }
 

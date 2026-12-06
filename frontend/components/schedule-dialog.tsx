@@ -1,5 +1,7 @@
 "use client";
 
+import { TIME_ZONE } from "@/lib/format";
+
 import { useEffect, useRef, useState, useTransition, type FormEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { CalendarClockIcon, ChevronDownIcon } from "lucide-react";
@@ -212,7 +214,7 @@ export function ScheduleDialog({
 
   const shownPreview = preview?.key === recurrenceKey ? preview : null;
   const shownEstimate = estimate?.key === optionsKey ? estimate : null;
-  const fmt = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const fmt = new Intl.DateTimeFormat("en-GB", { timeZone: TIME_ZONE, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

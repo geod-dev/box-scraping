@@ -30,6 +30,10 @@ export function LiveProvider({ children }: { children: ReactNode }) {
   const [connection, setConnection] = useState<Connection>("connecting");
   const [listeners] = useState(() => new Set<Listener>());
   const statuses = useRef(new Map<number, Job["status"]>());
+  const router = useRouter();
+  const signInAgain = useEffectEvent(() => {
+    router.push(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+  });
 
   const receive = useEffectEvent((event: LiveEvent) => {
     let statusChanged = false;
@@ -68,6 +72,12 @@ export function LiveProvider({ children }: { children: ReactNode }) {
         if (source?.readyState === EventSource.CLOSED) {
           setConnection("offline");
           source.close();
+          // A refused stream can mean the session expired: then go back to the sign-in page.
+          fetch("/api/session", { cache: "no-store" })
+            .then((response) => {
+              if (response.status === 401) signInAgain();
+            })
+            .catch(() => undefined);
           retry = window.setTimeout(connect, delay);
           delay = Math.min(RETRY_MAX_MS, delay * 2);
         } else {

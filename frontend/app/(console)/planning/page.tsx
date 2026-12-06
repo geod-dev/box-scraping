@@ -49,7 +49,7 @@ export default async function PlanningPage({ searchParams }: { searchParams: Pro
       <LiveRefresh on={["job.status"]} />
       <PageHeader
         title="Planning"
-        description="The recurring jobs of the worker (catalog syncs, price refreshes, shop updates) and when they run. Times are in your time zone."
+        description="The recurring jobs of the worker (catalog syncs, price refreshes, shop updates) and when they run. Times are in Paris time."
         actions={<NewScheduleButton competitors={choices} initial={{ competitor: newCompetitor, task: newTask }} autoOpen={Boolean(newTask)} />}
       />
 

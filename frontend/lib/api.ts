@@ -1,10 +1,13 @@
 import "server-only";
 
-// Server-only client for the Competitor catalog API.
-// The API key is read from the environment on the server and never reaches the browser.
+import { SessionRequiredError, requireSession } from "@/lib/session";
 
-const DEFAULT_BASE_URL =
-  "https://api-haoyfwryqzh3rskh66g9evxy.185.252.233.123.sslip.io/api/v1";
+// Server-only client for the Competitor catalog API.
+// The API key is read from the environment on the server and never reaches the browser; every
+// request first checks the password gate (lib/session.ts).
+
+// Local API of `catalog-scraper api`; production sets SCRAPER_API_URL (required there).
+const DEVELOPMENT_BASE_URL = "http://127.0.0.1:8000/api/v1";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -44,12 +47,22 @@ export type ApiRequest = {
   body?: unknown;
 };
 
-function readConfig() {
+async function readConfig() {
+  try {
+    await requireSession();
+  } catch (error) {
+    if (error instanceof SessionRequiredError) throw new ApiError(401, error.message, "session_required");
+    throw error;
+  }
   const apiKey = process.env.SCRAPER_API_KEY;
   if (!apiKey) {
     throw new ApiError(500, "SCRAPER_API_KEY is not configured on the server.", "config");
   }
-  const baseUrl = (process.env.SCRAPER_API_URL || DEFAULT_BASE_URL).replace(/\/+$/, "");
+  const configured = process.env.SCRAPER_API_URL;
+  if (!configured && process.env.NODE_ENV === "production") {
+    throw new ApiError(500, "SCRAPER_API_URL is not configured on the server.", "config");
+  }
+  const baseUrl = (configured || DEVELOPMENT_BASE_URL).replace(/\/+$/, "");
   return { apiKey, baseUrl };
 }
 
@@ -94,7 +107,7 @@ function extractMessage(payload: unknown, fallback: string): ErrorInfo {
 }
 
 export async function apiFetch<T>(path: string, request: ApiRequest = {}): Promise<T> {
-  const { apiKey, baseUrl } = readConfig();
+  const { apiKey, baseUrl } = await readConfig();
   const method = request.method ?? "GET";
   const headers: Record<string, string> = {
     Accept: "application/json",
@@ -155,7 +168,7 @@ export async function settle<T>(
 
 // Opens a server-sent events stream of the API (no timeout: it lives as long as `signal`).
 export async function apiEventStream(path: string, signal: AbortSignal): Promise<Response> {
-  const { apiKey, baseUrl } = readConfig();
+  const { apiKey, baseUrl } = await readConfig();
   return fetch(`${baseUrl}${path}`, {
     headers: { Accept: "text/event-stream", "X-API-Key": apiKey },
     cache: "no-store",

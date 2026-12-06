@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useMemo } from "react";
 import { cn } from "@/lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { formatDuration, labelize } from "@/lib/format";
+import { TIME_ZONE, formatDuration, labelize } from "@/lib/format";
 import { TASK_COLORS } from "@/lib/schedules";
 import { TASK_LABELS } from "@/lib/tasks";
 import type { Job, Schedule, Timeline } from "@/lib/types";
@@ -36,8 +36,8 @@ function dayTicks(start: number, end: number, spanHours: number): { at: number; 
   first.setMinutes(0, 0, 0);
   if (stepHours >= 24) first.setHours(0);
   else first.setHours(Math.ceil(first.getHours() / stepHours) * stepHours);
-  const fmtDay = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short" });
-  const fmtHour = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const fmtDay = new Intl.DateTimeFormat("en-GB", { timeZone: TIME_ZONE, weekday: "short", day: "numeric", month: "short" });
+  const fmtHour = new Intl.DateTimeFormat("en-GB", { timeZone: TIME_ZONE, hour: "2-digit", minute: "2-digit" });
   for (let t = first.getTime(); t <= end; ) {
     const d = new Date(t);
     if (t >= start) {
@@ -70,7 +70,7 @@ export function PlanningTimeline({ timeline, competitors }: { timeline: Timeline
   const ticks = dayTicks(start, end, span / 3600_000);
   const nowShown = now >= start && now <= end;
   const nearNow = (t: number) => nowShown && Math.abs(pct(t) - pct(now)) < 5;
-  const fmt = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const fmt = new Intl.DateTimeFormat("en-GB", { timeZone: TIME_ZONE, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
   const tasksShown = [...new Set([...timeline.jobs.map((j) => j.task), ...timeline.schedules.map((s) => s.task)])];
 
   if (lanes.length === 0) {

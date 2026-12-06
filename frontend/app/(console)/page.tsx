@@ -13,7 +13,7 @@ import { ageInDays, formatNumber, formatRelative, labelize } from "@/lib/format"
 import { jobCategoryNames } from "@/lib/job-categories";
 import { jobTitle } from "@/lib/tasks";
 import { cn } from "@/lib/utils";
-import type { Competitor, Health, Job, JobStatus, MatchingSummary, Notification, OverviewStats, Paginated, PricePosition, Stats } from "@/lib/types";
+import type { Competitor, Health, Job, JobStatus, MatchingSummary, Notification, OverviewStats, Paginated, PricePosition, Schedule, Stats } from "@/lib/types";
 
 const DAYS = 30;
 // Older than this, a catalog or a price refresh is flagged as stale.
@@ -21,7 +21,7 @@ const CATALOG_STALE_DAYS = 7;
 const PRICES_STALE_DAYS = 2;
 
 export default async function OverviewPage() {
-  const [health, stats, overview, competitors, active, notifications, matching] = await Promise.all([
+  const [health, stats, overview, competitors, active, notifications, matching, schedules] = await Promise.all([
     settle(apiFetch<Health>("/health")),
     settle(apiFetch<Stats>("/stats")),
     settle(apiFetch<OverviewStats>("/stats/overview", { query: { days: DAYS } })),
@@ -29,6 +29,7 @@ export default async function OverviewPage() {
     settle(apiFetch<Paginated<Job>>("/jobs", { query: { active: true, limit: 12 } })),
     settle(apiFetch<Paginated<Notification>>("/notifications", { query: { unread: true, limit: 5 } })),
     settle(apiFetch<MatchingSummary[]>("/matching/summary")),
+    settle(apiFetch<Schedule[]>("/schedules")),
   ]);
 
   const apiOk = health.data?.status === "ok";
@@ -284,7 +285,11 @@ export default async function OverviewPage() {
                 {health.data ? <StatusBadge status={health.data.worker.online ? "success" : "failed"} label={health.data.worker.online ? "Online" : "Offline"} /> : "—"}
               </HealthRow>
               <HealthRow label="Heartbeat">{formatRelative(health.data?.worker.heartbeat_at)}</HealthRow>
-              <HealthRow label="Scheduling">{health.data?.worker.auto_schedule ? "Automatic" : "Manual"}</HealthRow>
+              <HealthRow label="Recurring jobs">
+                <Link href="/planning" className="hover:text-primary">
+                  {schedules.data ? `${schedules.data.filter((s) => s.enabled).length} active` : "—"}
+                </Link>
+              </HealthRow>
               <HealthRow label="Instance">
                 <span className="truncate font-mono text-xs text-muted-foreground">{health.data?.worker.instance ?? "—"}</span>
               </HealthRow>

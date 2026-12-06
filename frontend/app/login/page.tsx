@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { gateMode } from "@/lib/auth";
 import { login } from "./actions";
 
 export const metadata: Metadata = {
@@ -11,7 +12,7 @@ export const metadata: Metadata = {
 };
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string; next?: string }> }) {
-  if (!process.env.DASHBOARD_PASSWORD) redirect("/");
+  if (gateMode() !== "password") redirect("/");
 
   const { error, next } = await searchParams;
 
@@ -33,7 +34,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
               <Input id="password" name="password" type="password" required autoFocus autoComplete="current-password" aria-invalid={error ? true : undefined} />
               {error ? (
                 <p role="alert" className="text-sm text-destructive">
-                  Incorrect password.
+                  {error === "locked" ? "Too many attempts: try again in 15 minutes." : "Incorrect password."}
                 </p>
               ) : null}
             </div>

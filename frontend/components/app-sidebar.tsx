@@ -8,17 +8,20 @@ import {
   CalendarClockIcon,
   ChevronRightIcon,
   DatabaseIcon,
+  ExternalLinkIcon,
   FolderTreeIcon,
   GitCompareArrowsIcon,
   HistoryIcon,
   LayoutDashboardIcon,
   ListChecksIcon,
   Loader2Icon,
+  LogOutIcon,
   PackageIcon,
   StoreIcon,
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { logout } from "@/app/login/actions";
 import { useConsoleSummary, useLiveConnection, useLiveJob } from "@/components/live";
 import { jobPercent } from "@/components/job-progress";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -83,7 +86,7 @@ function NavItem({ href, label, icon: Icon, pathname, children }: { href: string
 
 // Navigation with the live state of the console: running jobs and their progress,
 // competitors and their worker, what waits for a human (reviews, unread notifications).
-export function AppSidebar() {
+export function AppSidebar({ shopUrl, canSignOut }: { shopUrl?: string; canSignOut?: boolean }) {
   const pathname = usePathname();
   const summary = useConsoleSummary();
   const connection = useLiveConnection();
@@ -202,6 +205,27 @@ export function AppSidebar() {
             <CountBadge value={summary?.notifications.unread} tone={unreadErrors ? "danger" : "neutral"} />
           </NavItem>
           <NavItem href="/data" label="Other data" icon={DatabaseIcon} pathname={pathname} />
+          {shopUrl ? (
+            <SidebarMenuItem>
+              <SidebarMenuButton asChild tooltip="Open the shop">
+                <a href={shopUrl} target="_blank" rel="noreferrer">
+                  <StoreIcon />
+                  <span>Open the shop</span>
+                  <ExternalLinkIcon className="ml-auto size-3.5 opacity-60" />
+                </a>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          ) : null}
+          {canSignOut ? (
+            <SidebarMenuItem>
+              <form action={logout}>
+                <SidebarMenuButton type="submit" tooltip="Sign out" className="text-muted-foreground">
+                  <LogOutIcon />
+                  <span>Sign out</span>
+                </SidebarMenuButton>
+              </form>
+            </SidebarMenuItem>
+          ) : null}
         </SidebarMenu>
       </SidebarFooter>
       <SidebarRail />
