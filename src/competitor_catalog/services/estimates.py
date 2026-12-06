@@ -46,6 +46,7 @@ MATCH_SECONDS_PER_PRODUCT = 0.02
 # Pricing API (Antalis): one SOAP enquiry prices a batch of products (not measured yet).
 API_ENQUIRY_SECONDS = 3.0
 AI_REVIEW_SECONDS = 2.0  # one TypeSafe Jev request (not measured yet)
+SHOP_PRICE_BATCH_SECONDS = 2.0  # one sync call of 100 product prices
 SHOP_EXPORT_SECONDS = 3.0  # one product: sync calls + the shop downloading its images (measured locally ~2-3 s)
 
 
@@ -157,6 +158,8 @@ def estimate_job(
         return estimate_ai_review(session, competitor_id, options)
     if task == "shop_export":
         return estimate_shop_export(session, competitor_id, options)
+    if task == "shop_price_update":
+        return estimate_shop_prices(session, competitor_id, options)
     spr, spr_basis = seconds_per_request(session, competitor_id, config)
     estimate = Estimate(task=task, seconds_per_request=round(spr, 2), basis=[spr_basis])
     if task == "catalog_sync":
@@ -467,5 +470,30 @@ def estimate_shop_export(session: Session, competitor_id: int, options: dict[str
         basis=[
             f"{products} scraped product(s) selected by the options",
             f"~{SHOP_EXPORT_SECONDS:.0f} s per product (API calls + the shop downloading the images, assumed)",
+        ],
+    )
+
+
+def estimate_shop_prices(session: Session, competitor_id: int, options: dict[str, Any]) -> Estimate:
+    """Shop price update: prices computed locally, sent by batches of 100 (one Admin API call each)."""
+    stmt = select(func.count()).where(
+        Product.competitor_id == competitor_id, Product.status == "active", Product.catalog_reference.is_not(None)
+    )
+    if options.get("references"):
+        stmt = stmt.where(Product.catalog_reference.in_(options["references"]))
+    products = session.scalar(stmt) or 0
+    if options.get("limit"):
+        products = min(products, int(options["limit"]))
+    requests = -(-products // 100)
+    return Estimate(
+        task="shop_price_update",
+        products=products,
+        requests=requests,
+        seconds_per_request=SHOP_PRICE_BATCH_SECONDS,
+        seconds=round(requests * SHOP_PRICE_BATCH_SECONDS + products * 0.002),
+        credits=0,
+        basis=[
+            f"{products} reference product(s) priced with the saved pricing rule",
+            f"changed prices sent by batches of 100, ~{SHOP_PRICE_BATCH_SECONDS:.0f} s per batch (assumed)",
         ],
     )

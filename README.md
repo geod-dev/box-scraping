@@ -250,6 +250,56 @@ goes to the shop (Shopware, `shop/`), through its Admin API:
   `SHOPWARE_CLIENT_ID`, `SHOPWARE_CLIENT_SECRET` (an integration: shop admin > Settings > System >
   Integrations, administrator role). Without them the task is listed as unavailable.
 
+### Pricing rule and task `shop_price_update` (selling prices of the shop)
+
+The dashboard's **Pricing** page edits the rule (stored in `app_settings`, key `pricing`) and
+previews the price of every active Antalis product before it is saved
+(`POST /api/v1/pricing/preview` with an unsaved rule). Everything is the price excl. VAT of one
+sales unit of the Antalis product (`services/pricing.py`):
+
+| step | rule |
+|---|---|
+| competitor prices | latest first-tier price of each associated competitor product (validated matches, plus auto matches unless disabled). Left out, with the reason shown: not per unit, other currency, older than `max_price_age_days`, competitor not followed, more than `max_price_ratio` x above/below the Antalis price (usually another pack size). `incl_tax` prices are converted with `vat_percent` |
+| cost | Antalis customer price from the pricing API (operation C) when its unit is the web price unit and it is plausible (0.2x to 1.5x the web price); else the Antalis web price minus `list_discount_percent` |
+| price | `cheapest`/`median`/`average` of the kept competitor prices + `adjust_percent`; no kept price: cost + `fallback_margin_percent` |
+| limits | never below cost + `min_margin_percent` (rounded up), never above cost + `max_margin_percent` (optional) or the Antalis web price (`cap_at_list_price`); rounded to `round_to` |
+
+**Formula mode** (`mode: "formula"`): the "price" step is a formula written on the Pricing page
+instead, e.g. `if(offers > 0, max(cheapest * 0.97, cost * 1.10), cost * 1.25)`
+(`services/pricing_formula.py`: parsed with `ast`, evaluated by a whitelist, so no Python code can
+run). Values: `cost`, `list_price`, `api_cost`, `cheapest`, `median`, `average`, `highest`,
+`offers` (number of kept competitor prices) and one per competitor key (`cenpac_fr`...: its
+cheapest kept price). Functions: `min`, `max`, `if`, `coalesce`, `round_to`, `round_up`,
+`round_down`, `abs`; operators `+ - * /`, comparisons, `and`/`or`/`not`. A value can be missing
+(no competitor price): arithmetic with it is missing, `min`/`max` skip it. The cost, the filters
+of the competitor prices, the limits and the rounding still apply; a formula that gives no price
+falls back to cost + `fallback_margin_percent`. Unknown names and syntax errors are refused
+(`422 invalid_pricing`).
+
+The task `shop_price_update` (Antalis, needs the shop credentials) computes the prices with the
+saved rule and sends those that changed to the products already in the shop (by batches of 100);
+`shop_prices` keeps the last price sent per product. Options: `references`, `limit`, `force`
+(send unchanged prices too). Products not in the shop are counted, never created.
+
+### Recurring jobs (Planning page)
+
+`job_schedules`: a task with its options for one competitor, every N `hours`/`days`/`weeks`
+(on chosen weekdays)/`months` (on a day of the month, the last day when shorter), at a local
+time (`Europe/Paris`, daylight saving time included), from `starts_at`. The worker checks the
+due schedules at every pass (`services/schedules.py`) and enqueues their job through the normal
+queue (`worker_jobs.schedule_id`, `requested_by = schedule:<id>`):
+
+* competitor busy: the schedule waits (`last_outcome = waiting`) until it is free, or until the
+  next occurrence has come, which replaces it (`skipped`);
+* job refused (shop not configured, catalog required...): the occurrence is dropped (`refused`,
+  message kept on the schedule);
+* worker down for a while: one job for the missed occurrences, never one per occurrence.
+
+API: `/api/v1/schedules` (CRUD, `POST /{id}/run` = run now, `POST /preview` = next occurrences of
+a recurrence), `GET /api/v1/schedules/timeline?start&end` (jobs of the window + planned
+occurrences with their estimated duration). Independent of the older env-based
+`AUTO_SCHEDULE` (keep it off when you use schedules).
+
 ### Inspection
 
 ```bash

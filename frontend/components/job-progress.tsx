@@ -26,7 +26,18 @@ export function jobBarTone(status: Job["status"]) {
 }
 
 // "Auto resume" badge and link to the job this one continues.
-export function JobOrigin({ job }: { job: Pick<Job, "requested_by" | "resumed_from_job_id"> }) {
+export function JobOrigin({ job }: { job: Pick<Job, "requested_by" | "resumed_from_job_id" | "schedule_id"> }) {
+  if (job.schedule_id || job.requested_by.startsWith("schedule:")) {
+    return (
+      <span className="inline-flex flex-wrap items-center gap-1.5 text-xs">
+        <ToneBadge tone="info">
+          <Link href="/planning" className="hover:underline">
+            Scheduled
+          </Link>
+        </ToneBadge>
+      </span>
+    );
+  }
   if (job.requested_by !== "auto_resume" && !job.resumed_from_job_id) return null;
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5 text-xs">

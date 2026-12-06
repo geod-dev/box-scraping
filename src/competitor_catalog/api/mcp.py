@@ -159,6 +159,13 @@ def _with_defs(schema: dict[str, Any], components: dict[str, Any]) -> dict[str, 
                 if key not in used:
                     used[key] = None  # placeholder first: recursive models
                     used[key] = rewrite(components[key])
+            mapping = (
+                (out.get("discriminator") or {}).get("mapping") if isinstance(out.get("discriminator"), dict) else None
+            )
+            if isinstance(mapping, dict):  # a nested discriminated union (e.g. the job of a schedule)
+                for name, target in mapping.items():
+                    if isinstance(target, str) and target.startswith(_REF):
+                        mapping[name] = f"#/$defs/{target[len(_REF) :]}"
             return out
         if isinstance(node, list):
             return [rewrite(v) for v in node]

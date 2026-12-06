@@ -53,7 +53,16 @@ MATCH_STATUSES = ("auto_matched", "needs_review", "no_match", "validated", "reje
 MATCH_HUMAN_STATUSES = ("validated", "rejected")
 MATCH_ENGINE_STATUSES = ("auto_matched", "needs_review", "no_match")
 MATCH_EVENTS = ("computed", "recomputed", "validated", "rejected", "deprecated", "reset", "ai_reviewed")
-JOB_TASKS = ("catalog_sync", "price_refresh", "matching", "api_price_refresh", "ai_review", "shop_export")
+JOB_TASKS = (
+    "catalog_sync",
+    "price_refresh",
+    "matching",
+    "api_price_refresh",
+    "ai_review",
+    "shop_export",
+    "shop_price_update",
+)
+SCHEDULE_UNITS = ("hours", "days", "weeks", "months")
 JOB_STATUSES = ("queued", "running", "paused", "succeeded", "partial", "failed", "cancelled", "interrupted")
 JOB_ACTIVE_STATUSES = ("queued", "running", "paused")
 NOTIFICATION_LEVELS = ("info", "success", "warning", "error")
@@ -652,6 +661,10 @@ class WorkerJob(Base):
         ForeignKey("worker_jobs.id", ondelete="SET NULL", name="fk_worker_jobs_resumed_from"),
         comment="The interrupted/stopped job this one restarts (manual or automatic resume)",
     )
+    schedule_id: Mapped[int | None] = mapped_column(
+        ForeignKey("job_schedules.id", ondelete="SET NULL", name="fk_worker_jobs_schedule"),
+        comment="The recurring schedule that enqueued this job",
+    )
     step: Mapped[str | None] = mapped_column(Text)
     step_done: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     step_goal: Mapped[int | None] = mapped_column(Integer)
@@ -694,3 +707,69 @@ class ServiceHeartbeat(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     heartbeat_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     details: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
+
+
+class JobSchedule(TimestampMixin, Base):
+    """A recurring job: the worker enqueues ``task`` for the competitor at each occurrence."""
+
+    __tablename__ = "job_schedules"
+    __table_comment__ = "Recurring worker jobs set up in the console (Planning page)"
+    __table_args__ = (
+        CheckConstraint(_in("task", JOB_TASKS), name="ck_job_schedules_task"),
+        CheckConstraint(_in("unit", SCHEDULE_UNITS), name="ck_job_schedules_unit"),
+        CheckConstraint("every >= 1", name="ck_job_schedules_every"),
+        Index("ix_job_schedules_due", "next_run_at", postgresql_where=text("enabled")),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(Text)
+    competitor_id: Mapped[int] = mapped_column(ForeignKey("competitors.id", ondelete="CASCADE"))
+    task: Mapped[str] = mapped_column(Text)
+    options: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
+    enabled: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+    every: Mapped[int] = mapped_column(Integer, server_default=text("1"))
+    unit: Mapped[str] = mapped_column(Text)
+    at_time: Mapped[str | None] = mapped_column(Text, comment="HH:MM local time (days, weeks, months)")
+    weekdays: Mapped[list[Any]] = mapped_column(
+        JSONB, server_default=text("'[]'::jsonb"), comment="0 = Monday ... 6 = Sunday (weeks)"
+    )
+    day_of_month: Mapped[int | None] = mapped_column(Integer, comment="1-31, the last day when shorter (months)")
+    timezone: Mapped[str] = mapped_column(Text, server_default=text("'Europe/Paris'"))
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), comment="first possible occurrence")
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), comment="last enqueue attempt")
+    last_job_id: Mapped[int | None] = mapped_column(
+        ForeignKey("worker_jobs.id", ondelete="SET NULL", name="fk_job_schedules_last_job", use_alter=True)
+    )
+    last_outcome: Mapped[str | None] = mapped_column(Text, comment="enqueued, waiting, skipped or refused")
+    last_message: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[str | None] = mapped_column(Text)
+
+    competitor: Mapped[Competitor] = relationship()
+
+
+class AppSetting(Base):
+    __tablename__ = "app_settings"
+    __table_comment__ = "Settings edited in the console (e.g. the pricing rule), one JSON value per key"
+
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    value: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_by: Mapped[str | None] = mapped_column(Text)
+
+
+class ShopPrice(Base):
+    """The selling price last computed and pushed to the shop for one reference product."""
+
+    __tablename__ = "shop_prices"
+    __table_comment__ = "Selling prices pushed to the shop (Shopware) by the shop_price_update task"
+
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), primary_key=True)
+    net_price: Mapped[Decimal] = mapped_column(Numeric, comment="price excl. VAT of one sales unit")
+    gross_price: Mapped[Decimal] = mapped_column(Numeric)
+    rule: Mapped[str] = mapped_column(
+        Text, comment="rule that decided: competitor, formula, min_margin, max_margin, list_cap, fallback"
+    )
+    details: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
+    pushed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    job_id: Mapped[int | None] = mapped_column(ForeignKey("worker_jobs.id", ondelete="SET NULL"))

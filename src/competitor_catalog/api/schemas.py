@@ -12,7 +12,15 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 T = TypeVar("T")
 
-JobTask = Literal["catalog_sync", "price_refresh", "matching", "api_price_refresh", "ai_review", "shop_export"]
+JobTask = Literal[
+    "catalog_sync",
+    "price_refresh",
+    "matching",
+    "api_price_refresh",
+    "ai_review",
+    "shop_export",
+    "shop_price_update",
+]
 JobStatus = Literal["queued", "running", "paused", "succeeded", "partial", "failed", "cancelled", "interrupted"]
 WorkerState = Literal["idle", "queued", "running", "pausing", "paused", "resuming", "stopping"]
 LifecycleStatus = Literal["active", "missing"]
@@ -209,6 +217,24 @@ class ShopExportJobIn(BaseModel):
     options: ShopExportOptionsIn = Field(default_factory=ShopExportOptionsIn)
 
 
+class ShopPriceOptionsIn(BaseModel):
+    """Options of a shop price update: the selling prices of the saved pricing rule are sent to the
+    products already in the shop."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    references: list[str] = Field(
+        default_factory=list, max_length=5000, description="only these catalog references (empty = all)"
+    )
+    limit: int | None = Field(None, ge=1)
+    force: bool = Field(False, description="also send the prices equal to the ones last sent")
+
+
+class ShopPriceJobIn(BaseModel):
+    task: Literal["shop_price_update"]
+    options: ShopPriceOptionsIn = Field(default_factory=ShopPriceOptionsIn)
+
+
 class MatchingOptionsIn(BaseModel):
     """Options of a matching run against the reference catalog (Antalis)."""
 
@@ -238,7 +264,13 @@ class MatchingJobIn(BaseModel):
 
 
 JobIn = Annotated[
-    CatalogSyncJobIn | PriceRefreshJobIn | MatchingJobIn | ApiPriceRefreshJobIn | AiReviewJobIn | ShopExportJobIn,
+    CatalogSyncJobIn
+    | PriceRefreshJobIn
+    | MatchingJobIn
+    | ApiPriceRefreshJobIn
+    | AiReviewJobIn
+    | ShopExportJobIn
+    | ShopPriceJobIn,
     Field(discriminator="task"),
 ]
 
@@ -296,6 +328,7 @@ class JobOut(Orm):
     paused_at: datetime | None = Field(description="when the worker actually paused")
     scrape_run_id: int | None
     resumed_from_job_id: int | None = Field(None, description="the job this one restarts (manual or automatic)")
+    schedule_id: int | None = Field(None, description="the recurring schedule that enqueued it")
     step: str | None
     step_label: str | None
     step_done: int
@@ -1221,3 +1254,219 @@ class ConsoleSummary(BaseModel):
     competitors: list[ConsoleCompetitor]
     matching: MatchingTotals = Field(description="totals across the non-reference competitors")
     notifications: UnreadCount
+
+
+# --------------------------------------------------------------------------- schedules
+
+ScheduleUnit = Literal["hours", "days", "weeks", "months"]
+ScheduleOutcome = Literal["enqueued", "waiting", "skipped", "refused"]
+
+
+class RecurrenceIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    every: int = Field(1, ge=1, le=1000, description="every N units")
+    unit: ScheduleUnit
+    at_time: str | None = Field(
+        None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$", description="HH:MM local time (days, weeks, months)"
+    )
+    weekdays: list[int] = Field(default_factory=list, description="0 = Monday ... 6 = Sunday (weeks)")
+    day_of_month: int | None = Field(None, ge=1, le=31, description="months; the last day when the month is shorter")
+    timezone: str = "Europe/Paris"
+    starts_at: datetime | None = Field(None, description="first possible occurrence (default: now)")
+
+
+class ScheduleIn(RecurrenceIn):
+    name: str = Field(min_length=1, max_length=200)
+    competitor: str = Field(description="competitor key")
+    job: JobIn
+    enabled: bool = True
+    created_by: str | None = None
+
+
+class SchedulePatch(BaseModel):
+    """Every field is optional; ``job`` replaces the task and its options."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(None, min_length=1, max_length=200)
+    enabled: bool | None = None
+    job: JobIn | None = None
+    every: int | None = Field(None, ge=1, le=1000)
+    unit: ScheduleUnit | None = None
+    at_time: str | None = Field(None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    weekdays: list[int] | None = None
+    day_of_month: int | None = Field(None, ge=1, le=31)
+    timezone: str | None = None
+    starts_at: datetime | None = None
+
+
+class ScheduleOut(BaseModel):
+    id: int
+    name: str
+    competitor_id: int
+    competitor_key: str
+    competitor_name: str
+    task: JobTask
+    task_label: str
+    options: dict[str, Any]
+    enabled: bool
+    every: int
+    unit: ScheduleUnit
+    at_time: str | None
+    weekdays: list[int]
+    day_of_month: int | None
+    timezone: str
+    starts_at: datetime
+    description: str = Field(description="the recurrence in words, e.g. 'every week on Mon, Thu at 03:00'")
+    next_run_at: datetime | None
+    upcoming: list[datetime] = Field(description="the next occurrences (at most 5)")
+    last_run_at: datetime | None
+    last_outcome: ScheduleOutcome | None
+    last_message: str | None
+    last_job: JobOut | None
+    estimated_seconds: float | None = Field(None, description="estimated duration of one run")
+    created_by: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class RecurrencePreviewOut(BaseModel):
+    description: str
+    upcoming: list[datetime]
+
+
+class TimelineOccurrence(BaseModel):
+    schedule_id: int
+    at: datetime
+    estimated_seconds: float | None
+
+
+class TimelineOut(BaseModel):
+    start: datetime
+    end: datetime
+    now: datetime
+    jobs: list[JobOut] = Field(description="jobs created, running or finished in the window")
+    planned: list[TimelineOccurrence] = Field(description="future occurrences of the enabled schedules")
+    schedules: list[ScheduleOut]
+
+
+# --------------------------------------------------------------------------- pricing
+
+PricingReference = Literal["cheapest", "median", "average"]
+PricingRule = Literal["competitor", "formula", "min_margin", "max_margin", "list_cap", "fallback", "no_price"]
+
+
+class PricingSettingsIn(BaseModel):
+    """The pricing rule. Percentages are on the cost (margins) or on the reference price (adjustment)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["rule", "formula"] = Field(
+        "rule", description="rule = reference price + adjustment; formula = the formula below"
+    )
+    formula: str = Field(
+        "if(offers > 0, max(cheapest * 0.97, cost * 1.10), cost * 1.25)",
+        max_length=1000,
+        description=(
+            "price excl. VAT per sales unit. Variables: cost, list_price, api_cost, cheapest, median, average,"
+            " highest, offers, and each competitor key (its cheapest kept price). Functions: min, max, if,"
+            " coalesce, round_to, round_up, round_down, abs. Margin limits and rounding still apply."
+        ),
+    )
+    reference: PricingReference = Field("cheapest", description="which of the kept competitor prices is followed")
+    adjust_percent: Decimal = Field(Decimal("-3"), ge=-90, le=200, description="-3 = 3 % below the reference")
+    competitors: list[str] = Field(default_factory=list, description="competitor keys followed; empty = all")
+    include_auto_matched: bool = Field(True, description="false = validated matches only")
+    max_price_age_days: int = Field(60, ge=1, le=3650, description="older competitor prices are ignored")
+    max_price_ratio: Decimal = Field(
+        Decimal("3"), ge=1, le=100, description="competitor prices N times above/below the Antalis price are ignored"
+    )
+    unknown_tax_is_incl: bool = Field(False, description="competitor prices of unknown tax mode include VAT")
+    use_api_cost: bool = Field(True, description="cost = Antalis customer price (pricing API) when available")
+    list_discount_percent: Decimal = Field(
+        Decimal("0"), ge=0, lt=100, description="cost = Antalis list price minus this, without API price"
+    )
+    min_margin_percent: Decimal = Field(Decimal("10"), ge=-50, le=1000)
+    max_margin_percent: Decimal | None = Field(None, ge=-50, le=10000)
+    fallback_margin_percent: Decimal = Field(Decimal("25"), ge=-50, le=1000, description="when no competitor price")
+    cap_at_list_price: bool = Field(False, description="never above the Antalis list price")
+    round_to: Decimal = Field(Decimal("0.01"), gt=0, le=100)
+    vat_percent: Decimal = Field(Decimal("20"), ge=0, le=30)
+
+
+class PricingSettingsOut(PricingSettingsIn):
+    model_config = ConfigDict(extra="ignore")
+
+    updated_at: datetime | None = None
+    updated_by: str | None = None
+    reference_competitor: str | None = Field(None, description="the competitor sold in the shop (Antalis)")
+    competitors_available: list[dict[str, str]] = Field(default_factory=list, description="key and name")
+
+
+class PricingSettingsSave(PricingSettingsIn):
+    updated_by: str | None = None
+
+
+class PricingPreviewIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    settings: PricingSettingsIn | None = Field(None, description="unsaved rule to try (default: the saved one)")
+    search: str | None = Field(None, description="reference or title")
+    rule: PricingRule | None = None
+    with_competitors: bool | None = Field(None, description="true = at least one competitor price kept")
+    sort: Literal["reference", "margin", "vs_list", "change"] = "reference"
+    offset: int = Field(0, ge=0)
+    limit: int = Field(50, ge=1, le=500)
+
+
+class OfferQuoteOut(BaseModel):
+    competitor_key: str
+    competitor_name: str
+    product_id: int
+    title: str | None
+    url: str | None
+    match_status: str
+    net_price: Decimal | None
+    observed_at: datetime | None
+    used: bool
+    excluded_reason: str | None
+
+
+class PriceQuoteOut(BaseModel):
+    product_id: int
+    reference: str
+    title: str | None
+    image_url: str | None
+    category: str | None
+    list_price: Decimal | None
+    cost: Decimal | None
+    cost_source: Literal["api", "list"] | None
+    cost_note: str | None
+    reference_price: Decimal | None
+    target_price: Decimal | None
+    price: Decimal | None
+    gross_price: Decimal | None
+    margin_percent: Decimal | None
+    vs_list_percent: Decimal | None
+    rule: PricingRule
+    explanation: str
+    offers: list[OfferQuoteOut]
+    shop_price: Decimal | None = Field(None, description="price excl. VAT last sent to the shop")
+    shop_price_at: datetime | None = None
+
+
+class PricingSummaryOut(BaseModel):
+    products: int
+    priced: int
+    with_competitors: int
+    by_rule: dict[str, int]
+    median_margin_percent: Decimal | None
+    median_vs_list_percent: Decimal | None
+    changes: int = Field(description="priced products whose price differs from the one last sent to the shop")
+
+
+class PricingPreviewOut(BaseModel):
+    summary: PricingSummaryOut = Field(description="over every reference product (filters ignored)")
+    total: int = Field(description="products matching the filters")
+    items: list[PriceQuoteOut]

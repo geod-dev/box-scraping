@@ -5,7 +5,22 @@ import { apiFetch, isApiError } from "@/lib/api";
 import type { ActionResult } from "@/lib/action-result";
 import { categoryOptions, type CategoryOption } from "@/lib/categories";
 import type { TaskOptions } from "@/lib/tasks";
-import type { BannedCategory, Estimate, Job, MatchingMode, RerunResult, TaskName, UnbanResult } from "@/lib/types";
+import type {
+  BannedCategory,
+  Estimate,
+  Job,
+  MatchingMode,
+  PricingPreview,
+  PricingRule,
+  PricingSettings,
+  PricingSettingsOut,
+  RecurrencePreview,
+  RerunResult,
+  Schedule,
+  ScheduleUnit,
+  TaskName,
+  UnbanResult,
+} from "@/lib/types";
 
 // Server actions run on the server only. Each one validates its input, calls the
 // scraper API with the server-side key, and returns a result the UI can display.
@@ -128,6 +143,11 @@ function taskOptions(task: TaskName, o: TaskOptions): { options: Record<string, 
         limit: o.limit,
       },
     };
+  }
+  if (task === "shop_price_update") {
+    if (o.retryFailedRunId !== undefined || o.categoryId !== undefined) return { error: "A shop price update covers every product in the shop." };
+    if (o.limit !== undefined && !isPositiveInt(o.limit)) return { error: "Invalid number of products." };
+    return { options: { force: o.force === true ? true : undefined, limit: o.limit } };
   }
   if (task === "matching") {
     if (o.mode && !MODES.includes(o.mode)) return { error: "Unknown matching mode." };
@@ -274,5 +294,211 @@ export async function markAllNotificationsRead(input: { competitor?: string }): 
       method: "POST",
       query: { competitor: input.competitor },
     }),
+  );
+}
+
+// ---------------------------------------------------------------- recurring jobs (Planning)
+
+const UNITS: readonly ScheduleUnit[] = ["hours", "days", "weeks", "months"];
+const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+export type RecurrenceInput = {
+  every: number;
+  unit: ScheduleUnit;
+  atTime?: string | null;
+  weekdays?: number[];
+  dayOfMonth?: number | null;
+  // ISO date-time of the first possible occurrence (default: now).
+  startsAt?: string | null;
+  timezone?: string;
+};
+
+export type ScheduleInput = RecurrenceInput & {
+  name: string;
+  competitor: string;
+  task: TaskName;
+  options?: TaskOptions;
+  enabled?: boolean;
+  createdBy?: string;
+};
+
+function recurrenceBody(r: RecurrenceInput): { body: Record<string, unknown> } | { error: string } {
+  if (!isPositiveInt(r.every) || r.every > 1000) return { error: "Every: a whole number between 1 and 1000." };
+  if (!UNITS.includes(r.unit)) return { error: "Unknown unit." };
+  if (r.atTime && !TIME_PATTERN.test(r.atTime)) return { error: "Time: HH:MM." };
+  const weekdays = r.weekdays ?? [];
+  if (!weekdays.every((d) => Number.isInteger(d) && d >= 0 && d <= 6)) return { error: "Invalid weekdays." };
+  if (r.dayOfMonth != null && !(Number.isInteger(r.dayOfMonth) && r.dayOfMonth >= 1 && r.dayOfMonth <= 31)) return { error: "Day of the month: 1 to 31." };
+  if (r.startsAt && Number.isNaN(Date.parse(r.startsAt))) return { error: "Invalid start date." };
+  return {
+    body: {
+      every: r.every,
+      unit: r.unit,
+      at_time: r.unit === "hours" ? null : r.atTime || null,
+      weekdays: r.unit === "weeks" ? [...new Set(weekdays)].sort() : [],
+      day_of_month: r.unit === "months" ? r.dayOfMonth ?? null : null,
+      starts_at: r.startsAt || null,
+      timezone: r.timezone || "Europe/Paris",
+    },
+  };
+}
+
+// `update`: without the competitor and the author, which do not change.
+function scheduleBody(input: ScheduleInput, update = false): { body: Record<string, unknown> } | { error: string } {
+  const name = input.name?.trim();
+  if (!name || name.length > 200) return { error: "Give the schedule a name (200 characters at most)." };
+  if (!KEY_PATTERN.test(input.competitor)) return { error: "Choose a competitor." };
+  const recurrence = recurrenceBody(input);
+  if ("error" in recurrence) return recurrence;
+  const built = taskOptions(input.task, input.options ?? {});
+  if ("error" in built) return { error: built.error };
+  return {
+    body: {
+      ...recurrence.body,
+      name,
+      job: { task: input.task, options: built.options },
+      ...(update ? {} : { competitor: input.competitor, enabled: input.enabled !== false, created_by: note(input.createdBy, 100) }),
+    },
+  };
+}
+
+// The next occurrences of a recurrence, while the form is being filled (nothing is saved).
+export async function previewRecurrence(input: RecurrenceInput): Promise<ActionResult<RecurrencePreview>> {
+  const built = recurrenceBody(input);
+  if ("error" in built) return { ok: false, message: built.error };
+  try {
+    return { ok: true, data: await apiFetch<RecurrencePreview>("/schedules/preview", { method: "POST", body: built.body }) };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+export async function createSchedule(input: ScheduleInput): Promise<ActionResult<Schedule>> {
+  const built = scheduleBody(input);
+  if ("error" in built) return { ok: false, message: built.error };
+  return run(
+    () => apiFetch<Schedule>("/schedules", { method: "POST", body: built.body }),
+    (schedule) => ({ data: schedule }),
+  );
+}
+
+export async function updateSchedule(input: ScheduleInput & { id: number }): Promise<ActionResult<Schedule>> {
+  if (!isPositiveInt(input.id)) return { ok: false, message: "Invalid schedule." };
+  const built = scheduleBody(input, true);
+  if ("error" in built) return { ok: false, message: built.error };
+  return run(
+    () => apiFetch<Schedule>(`/schedules/${input.id}`, { method: "PATCH", body: built.body }),
+    (schedule) => ({ data: schedule }),
+  );
+}
+
+export async function setScheduleEnabled(input: { id: number; enabled: boolean }): Promise<ActionResult> {
+  if (!isPositiveInt(input.id)) return { ok: false, message: "Invalid schedule." };
+  return run(() => apiFetch<Schedule>(`/schedules/${input.id}`, { method: "PATCH", body: { enabled: input.enabled === true } }));
+}
+
+export async function deleteSchedule(input: { id: number }): Promise<ActionResult> {
+  if (!isPositiveInt(input.id)) return { ok: false, message: "Invalid schedule." };
+  return run(() => apiFetch<void>(`/schedules/${input.id}`, { method: "DELETE" }));
+}
+
+export async function runScheduleNow(input: { id: number }): Promise<ActionResult> {
+  if (!isPositiveInt(input.id)) return { ok: false, message: "Invalid schedule." };
+  return run(() => apiFetch<Job>(`/schedules/${input.id}/run`, { method: "POST" }), toJob);
+}
+
+// ---------------------------------------------------------------- pricing
+
+const DECIMAL_PATTERN = /^-?\d{1,6}(\.\d{1,4})?$/;
+const PRICING_RULES: readonly PricingRule[] = ["competitor", "formula", "min_margin", "max_margin", "list_cap", "fallback", "no_price"];
+
+function pricingBody(s: PricingSettings): { body: PricingSettings } | { error: string } {
+  const decimals: [string, string | null][] = [
+    ["Adjustment", s.adjust_percent],
+    ["Price ratio", s.max_price_ratio],
+    ["Purchase discount", s.list_discount_percent],
+    ["Minimum margin", s.min_margin_percent],
+    ["Maximum margin", s.max_margin_percent],
+    ["Margin without competitor", s.fallback_margin_percent],
+    ["Rounding", s.round_to],
+    ["VAT", s.vat_percent],
+  ];
+  for (const [label, value] of decimals) {
+    if (value !== null && !DECIMAL_PATTERN.test(String(value).trim())) return { error: `${label}: enter a number (dot as decimal separator).` };
+  }
+  if (!["cheapest", "median", "average"].includes(s.reference)) return { error: "Unknown reference price." };
+  if (s.mode !== "rule" && s.mode !== "formula") return { error: "Unknown pricing mode." };
+  if (typeof s.formula !== "string" || s.formula.length > 1000) return { error: "Formula: 1000 characters at most." };
+  if (s.mode === "formula" && !s.formula.trim()) return { error: "Formula: write a formula, or switch back to the simple rule." };
+  if (!Number.isInteger(s.max_price_age_days) || s.max_price_age_days < 1) return { error: "Price age: at least 1 day." };
+  if (!Array.isArray(s.competitors) || !s.competitors.every((c) => KEY_PATTERN.test(c))) return { error: "Invalid competitors." };
+  return {
+    // Only the fields of the rule: the API refuses unknown ones (updated_at, competitors_available...).
+    body: {
+      mode: s.mode,
+      formula: s.formula,
+      reference: s.reference,
+      competitors: s.competitors,
+      include_auto_matched: s.include_auto_matched === true,
+      max_price_age_days: s.max_price_age_days,
+      max_price_ratio: s.max_price_ratio.trim(),
+      unknown_tax_is_incl: s.unknown_tax_is_incl === true,
+      use_api_cost: s.use_api_cost === true,
+      list_discount_percent: s.list_discount_percent.trim(),
+      min_margin_percent: s.min_margin_percent.trim(),
+      fallback_margin_percent: s.fallback_margin_percent.trim(),
+      cap_at_list_price: s.cap_at_list_price === true,
+      round_to: s.round_to.trim(),
+      vat_percent: s.vat_percent.trim(),
+      adjust_percent: s.adjust_percent.trim(),
+      max_margin_percent: s.max_margin_percent === null || s.max_margin_percent.trim() === "" ? null : s.max_margin_percent.trim(),
+    },
+  };
+}
+
+export type PricingPreviewInput = {
+  settings?: PricingSettings;
+  search?: string;
+  rule?: PricingRule;
+  withCompetitors?: boolean;
+  sort?: "reference" | "margin" | "vs_list" | "change";
+  offset?: number;
+  limit?: number;
+};
+
+// Prices computed with the saved rule, or with the rule being edited (nothing is saved).
+export async function previewPricing(input: PricingPreviewInput): Promise<ActionResult<PricingPreview>> {
+  let settings: PricingSettings | undefined;
+  if (input.settings) {
+    const built = pricingBody(input.settings);
+    if ("error" in built) return { ok: false, message: built.error };
+    settings = built.body;
+  }
+  if (input.rule && !PRICING_RULES.includes(input.rule)) return { ok: false, message: "Unknown rule." };
+  try {
+    const data = await apiFetch<PricingPreview>("/pricing/preview", {
+      method: "POST",
+      body: {
+        settings,
+        search: input.search?.trim().slice(0, 200) || undefined,
+        rule: input.rule,
+        with_competitors: input.withCompetitors,
+        sort: input.sort ?? "reference",
+        offset: isCount(input.offset) ? input.offset : 0,
+        limit: isPositiveInt(input.limit) && input.limit <= 500 ? input.limit : 50,
+      },
+    });
+    return { ok: true, data };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+export async function savePricing(input: { settings: PricingSettings; updatedBy?: string }): Promise<ActionResult<PricingSettingsOut>> {
+  const built = pricingBody(input.settings);
+  if ("error" in built) return { ok: false, message: built.error };
+  return run(
+    () => apiFetch<PricingSettingsOut>("/pricing/settings", { method: "PUT", body: { ...built.body, updated_by: note(input.updatedBy, 100) } }),
+    (saved) => ({ data: saved }),
   );
 }

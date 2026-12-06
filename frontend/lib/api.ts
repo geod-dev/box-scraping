@@ -32,12 +32,14 @@ const ERROR_MESSAGES: Record<string, string> = {
   antalis_product_required: "There is no proposal to validate: choose an Antalis product.",
   job_not_restartable: "Only interrupted, failed or cancelled jobs can be restarted.",
   nothing_to_retry: "This run has no failed pages left to retry.",
+  task_unsupported: "This task does not exist for this competitor.",
+  pricing_unavailable: "Prices cannot be computed: no competitor is sold in the shop (options.shop_export).",
 };
 
 type QueryValue = string | number | boolean | null | undefined | Array<string | number>;
 
 export type ApiRequest = {
-  method?: "GET" | "POST" | "PATCH" | "DELETE";
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   query?: Record<string, QueryValue>;
   body?: unknown;
 };

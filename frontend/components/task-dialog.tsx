@@ -46,6 +46,7 @@ const TITLES: Record<TaskName, string> = {
   api_price_refresh: "Fetch prices from the API",
   ai_review: "Review matches with Jev",
   shop_export: "Send products to the shop",
+  shop_price_update: "Update the shop prices",
 };
 
 const DESCRIPTIONS: Record<TaskName, string> = {
@@ -58,6 +59,8 @@ const DESCRIPTIONS: Record<TaskName, string> = {
     "Asks the competitor's pricing API for the prices of our customer account, many products per request. Stored next to the web prices, which are kept. No web page is fetched, no scraping credit.",
   shop_export:
     "Creates or updates the products in the shop (Shopware) with everything scraped: title, descriptions, images, technical sheets, characteristics (as filterable properties), brand, weight, dimensions, minimum quantity and step, categories. Products must have been scraped first. No scraping credit.",
+  shop_price_update:
+    "Computes the selling prices with the saved pricing rule (Pricing page) and sends those that changed to the products already in the shop. No web page is fetched, no scraping credit.",
 };
 
 const SCOPE_HINTS: Record<TaskName, Partial<Record<Scope, string>>> = {
@@ -82,6 +85,9 @@ const SCOPE_HINTS: Record<TaskName, Partial<Record<Scope, string>>> = {
   shop_export: {
     references: "Paste the references from a spreadsheet: one per line, or separated by commas or spaces.",
     category: "Every scraped product of the category and its sub-categories.",
+  },
+  shop_price_update: {
+    all: "Every product already in the shop. Products without a computable price keep their shop price.",
   },
   matching: {
     all: "Every product of the competitor, against the whole Antalis catalog.",
@@ -132,6 +138,7 @@ export function TaskDialog({
   const [referencesText, setReferencesText] = useState("");
   const [activate, setActivate] = useState(false);
   const [updatePrices, setUpdatePrices] = useState(false);
+  const [force, setForce] = useState(false);
   const [estimate, setEstimate] = useState<{ key: string; data: Estimate | null; error: string | null } | null>(null);
   const [error, setError] = useState<{ message: string; jobId?: number } | null>(null);
   const requestId = useRef(0);
@@ -142,7 +149,9 @@ export function TaskDialog({
           { value: "references", label: "A list of references" },
           { value: "category", label: "One category" },
         ]
-      : [
+      : task === "shop_price_update"
+        ? [{ value: "all", label: "Every product in the shop" }]
+        : [
           { value: "all", label: "Whole catalog" },
           { value: "category", label: "One category" },
           ...(task === "matching" || task === "api_price_refresh" || task === "ai_review" ? [] : [{ value: "retry" as const, label: "Failed pages of a run" }]),
@@ -163,6 +172,11 @@ export function TaskDialog({
       return { options };
     }
     if (task === "matching") return { options: { ...options, mode, reembed } };
+    if (task === "shop_price_update") {
+      const max = numberField(limit);
+      if (Number.isNaN(max) || max === 0) return { invalid: "Advanced options: the number of products must be at least 1." };
+      return { options: { limit: max, force } };
+    }
     if (task === "shop_export") {
       if (scope === "references") {
         if (references.length === 0) return { invalid: "Paste the references to export." };
@@ -361,6 +375,12 @@ export function TaskDialog({
                     <CheckField id="update-prices" checked={updatePrices} onChange={setUpdatePrices} label="Overwrite the shop price with the scraped Antalis price" />
                     {updatePrices ? <p className="text-xs text-amber-700">Prices set in the shop for these products are replaced.</p> : null}
                     <CheckField id="include-missing" checked={includeMissing} onChange={setIncludeMissing} label="Include the products flagged missing" />
+                    <NumberField id="limit" label="At most … products" value={limit} onChange={setLimit} placeholder="All" />
+                  </>
+                ) : null}
+                {task === "shop_price_update" ? (
+                  <>
+                    <CheckField id="force" checked={force} onChange={setForce} label="Also send the prices that did not change since the last update" />
                     <NumberField id="limit" label="At most … products" value={limit} onChange={setLimit} placeholder="All" />
                   </>
                 ) : null}

@@ -33,7 +33,7 @@ from competitor_catalog.db.migrate import schema_is_newer
 from competitor_catalog.db.models import ServiceHeartbeat, WorkerJob
 from competitor_catalog.db.session import transaction
 from competitor_catalog.matching.service import MatchingRuntime
-from competitor_catalog.services import jobs
+from competitor_catalog.services import jobs, schedules
 from competitor_catalog.services.runs import utcnow
 from competitor_catalog.services.worker import WorkerConfig, abort_stale_runs, load_history, next_operation
 
@@ -131,6 +131,7 @@ class Dispatcher:
             return []
         if self.config.auto_schedule is not None:
             self.schedule_due_jobs(self.config.auto_schedule)
+        schedules.run_due_schedules(self.factory, self.configs, matching=self.matching)
         started = jobs.claim_jobs(self.factory, self.instance, self.config.max_concurrent_jobs - len(self.threads))
         for job_id in started:
             thread = threading.Thread(target=self._run, args=(job_id,), name=f"job-{job_id}", daemon=True)

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { BadgeEuroIcon, DatabaseZapIcon, ExternalLinkIcon, GitCompareArrowsIcon, PauseIcon, PlayIcon, RotateCcwIcon, ShoppingBagIcon, SquareIcon, TagIcon, type LucideIcon } from "lucide-react";
+import { BadgeEuroIcon, CalculatorIcon, DatabaseZapIcon, ExternalLinkIcon, GitCompareArrowsIcon, PauseIcon, PlayIcon, RotateCcwIcon, ShoppingBagIcon, SquareIcon, TagIcon, type LucideIcon } from "lucide-react";
 import { restartJob, workerControl } from "@/app/actions";
 import { ActionButton } from "@/components/action-button";
 import { EstimateLine, isActiveJob, isRestartableJob, JobCategory, JobOrigin } from "@/components/job-progress";
@@ -35,6 +35,12 @@ const TASKS: { task: TaskName; label: string; description: string; icon: LucideI
     description: "Create or update products in the shop from a list of references: texts, images, technical sheets, characteristics, categories. No scraping credit.",
     icon: ShoppingBagIcon,
   },
+  {
+    task: "shop_price_update",
+    label: "Update shop prices",
+    description: "Compute the selling prices with the pricing rule and send those that changed to the shop. No scraping credit.",
+    icon: CalculatorIcon,
+  },
 ];
 
 export async function generateMetadata({ params }: { params: Promise<{ key: string }> }) {
@@ -66,7 +72,7 @@ export default async function CompetitorDetailPage({ params }: { params: Promise
   const isReference = worker.tasks?.matching?.reason === "matching_reference";
   // The API price and shop export tasks are only listed by the API for the competitors that have them.
   const tasks = TASKS.filter(
-    (t) => !(t.task === "matching" && isReference) && (t.task !== "api_price_refresh" || worker.tasks?.api_price_refresh) && (t.task !== "shop_export" || worker.tasks?.shop_export),
+    (t) => !(t.task === "matching" && isReference) && (t.task !== "api_price_refresh" || worker.tasks?.api_price_refresh) && (t.task !== "shop_export" || worker.tasks?.shop_export) && (t.task !== "shop_price_update" || worker.tasks?.shop_price_update),
   );
   const [matching, categories] = await Promise.all([
     isReference ? null : settle(apiFetch<MatchingSummary[]>("/matching/summary", { query: { competitor: competitor.key } })),

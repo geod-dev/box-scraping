@@ -14,7 +14,14 @@ export type CategoryStatus = "active" | "missing";
 // categories (promotions, pallet sales...); it can sit below a main category.
 export type CategoryRole = "main" | "extra";
 export type ProductStatus = "active" | "missing";
-export type TaskName = "catalog_sync" | "price_refresh" | "matching" | "api_price_refresh" | "ai_review" | "shop_export";
+export type TaskName =
+  | "catalog_sync"
+  | "price_refresh"
+  | "matching"
+  | "api_price_refresh"
+  | "ai_review"
+  | "shop_export"
+  | "shop_price_update";
 export type JobStatus =
   | "queued"
   | "running"
@@ -135,6 +142,8 @@ export type Job = {
   scrape_run_id: number | null;
   // The job this one restarts (manual restart or automatic resume).
   resumed_from_job_id?: number | null;
+  // The recurring schedule that enqueued it (Planning page).
+  schedule_id?: number | null;
   step: string | null;
   step_label: string | null;
   step_done: number;
@@ -783,3 +792,134 @@ export type OverviewStats = {
   credits: { monthly_limit: number | null; monthly_remaining: number | null; renews_at: string | null };
   price_position: PricePosition[];
 };
+
+// ---------------------------------------------------------------- recurring jobs (Planning)
+
+export type ScheduleUnit = "hours" | "days" | "weeks" | "months";
+export type ScheduleOutcome = "enqueued" | "waiting" | "skipped" | "refused";
+
+export type Schedule = {
+  id: number;
+  name: string;
+  competitor_id: number;
+  competitor_key: string;
+  competitor_name: string;
+  task: TaskName;
+  task_label: string;
+  options: Record<string, unknown>;
+  enabled: boolean;
+  every: number;
+  unit: ScheduleUnit;
+  at_time: string | null;
+  // 0 = Monday ... 6 = Sunday
+  weekdays: number[];
+  day_of_month: number | null;
+  timezone: string;
+  starts_at: string;
+  // e.g. "every week on Mon, Thu at 03:00"
+  description: string;
+  next_run_at: string | null;
+  upcoming: string[];
+  last_run_at: string | null;
+  last_outcome: ScheduleOutcome | null;
+  last_message: string | null;
+  last_job: Job | null;
+  estimated_seconds: number | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type RecurrencePreview = { description: string; upcoming: string[] };
+
+export type TimelineOccurrence = { schedule_id: number; at: string; estimated_seconds: number | null };
+
+export type Timeline = {
+  start: string;
+  end: string;
+  now: string;
+  jobs: Job[];
+  planned: TimelineOccurrence[];
+  schedules: Schedule[];
+};
+
+// ---------------------------------------------------------------- pricing
+
+export type PricingReference = "cheapest" | "median" | "average";
+export type PricingRule = "competitor" | "formula" | "min_margin" | "max_margin" | "list_cap" | "fallback" | "no_price";
+
+// Decimals travel as strings (exact); the form edits them as strings too.
+export type PricingSettings = {
+  mode: "rule" | "formula";
+  formula: string;
+  reference: PricingReference;
+  adjust_percent: string;
+  competitors: string[];
+  include_auto_matched: boolean;
+  max_price_age_days: number;
+  max_price_ratio: string;
+  unknown_tax_is_incl: boolean;
+  use_api_cost: boolean;
+  list_discount_percent: string;
+  min_margin_percent: string;
+  max_margin_percent: string | null;
+  fallback_margin_percent: string;
+  cap_at_list_price: boolean;
+  round_to: string;
+  vat_percent: string;
+};
+
+export type PricingSettingsOut = PricingSettings & {
+  updated_at: string | null;
+  updated_by: string | null;
+  reference_competitor: string | null;
+  competitors_available: { key: string; name: string }[];
+};
+
+export type OfferQuote = {
+  competitor_key: string;
+  competitor_name: string;
+  product_id: number;
+  title: string | null;
+  url: string | null;
+  match_status: string;
+  net_price: string | null;
+  observed_at: string | null;
+  used: boolean;
+  excluded_reason: string | null;
+};
+
+export type PriceQuote = {
+  product_id: number;
+  reference: string;
+  title: string | null;
+  image_url: string | null;
+  category: string | null;
+  list_price: string | null;
+  cost: string | null;
+  cost_source: "api" | "list" | null;
+  cost_note: string | null;
+  reference_price: string | null;
+  target_price: string | null;
+  price: string | null;
+  gross_price: string | null;
+  margin_percent: string | null;
+  vs_list_percent: string | null;
+  rule: PricingRule;
+  explanation: string;
+  offers: OfferQuote[];
+  shop_price: string | null;
+  shop_price_at: string | null;
+};
+
+export type PricingSummary = {
+  products: number;
+  priced: number;
+  with_competitors: number;
+  by_rule: Record<PricingRule, number>;
+  median_margin_percent: string | null;
+  median_vs_list_percent: string | null;
+  changes: number;
+};
+
+export type PricingPreview = { summary: PricingSummary; total: number; items: PriceQuote[] };

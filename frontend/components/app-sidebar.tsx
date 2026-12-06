@@ -4,6 +4,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   BellIcon,
+  CalculatorIcon,
+  CalendarClockIcon,
   ChevronRightIcon,
   DatabaseIcon,
   FolderTreeIcon,
@@ -168,10 +170,12 @@ export function AppSidebar() {
                   </SidebarMenuBadge>
                 ) : null}
               </NavItem>
+              <NavItem href="/planning" label="Planning" icon={CalendarClockIcon} pathname={pathname} />
               <NavItem href="/runs" label="Runs" icon={HistoryIcon} pathname={pathname} />
               <NavItem href="/matching" label="Matching" icon={GitCompareArrowsIcon} pathname={pathname}>
                 <CountBadge value={summary?.matching.needs_review} tone="warning" />
               </NavItem>
+              <NavItem href="/pricing" label="Pricing" icon={CalculatorIcon} pathname={pathname} />
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>

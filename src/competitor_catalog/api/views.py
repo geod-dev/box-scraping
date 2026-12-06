@@ -52,6 +52,7 @@ def job_out(job: WorkerJob, competitor_key: str) -> schemas.JobOut:
         paused_at=job.paused_at,
         scrape_run_id=job.scrape_run_id,
         resumed_from_job_id=job.resumed_from_job_id,
+        schedule_id=job.schedule_id,
         step=job.step,
         step_label=job_service.STEP_LABELS.get(job.step or "", job.step),
         step_done=job.step_done,
@@ -168,7 +169,7 @@ def competitor_detail(
                 continue
             if task == "api_price_refresh" and not api_pricing.supports_api_pricing(config):
                 continue
-            if task == "shop_export" and not shop_export.supports_shop_export(config):
+            if task in job_service.SHOP_TASKS and not shop_export.supports_shop_export(config):
                 continue
             if task == "ai_review" and (matching is None or competitor.key == matching.config.reference_competitor):
                 continue

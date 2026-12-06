@@ -27,6 +27,8 @@ export type TaskOptions = {
   references?: string[];
   activate?: boolean;
   updatePrices?: boolean;
+  // Shop price update: also send the prices equal to the ones last sent.
+  force?: boolean;
 };
 
 // Category names by id, null when the category no longer exists (see lib/job-categories).
@@ -60,4 +62,5 @@ export const TASK_LABELS: Record<TaskName, string> = {
   api_price_refresh: "API prices",
   ai_review: "Jev review",
   shop_export: "Shop export",
+  shop_price_update: "Shop prices",
 };

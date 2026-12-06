@@ -342,6 +342,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/ShopExportJobIn"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ShopPriceJobIn"
                   }
                 ],
                 "examples": [
@@ -629,6 +632,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/ShopExportJobIn"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ShopPriceJobIn"
                   }
                 ],
                 "examples": [
@@ -721,7 +727,8 @@
                     "matching",
                     "api_price_refresh",
                     "ai_review",
-                    "shop_export"
+                    "shop_export",
+                    "shop_price_update"
                   ],
                   "type": "string"
                 },
@@ -1173,6 +1180,582 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/schedules": {
+      "get": {
+        "tags": [
+          "schedules"
+        ],
+        "summary": "List the recurring jobs",
+        "operationId": "list_schedules_api_v1_schedules_get",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "competitor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "competitor key",
+              "title": "Competitor"
+            },
+            "description": "competitor key"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ScheduleOut"
+                  },
+                  "title": "Response List Schedules Api V1 Schedules Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "schedules"
+        ],
+        "summary": "Create a recurring job",
+        "description": "The worker enqueues the job at each occurrence. A competitor busy at that time is waited\nfor until the next occurrence; a refused job (e.g. not configured) is reported on the schedule.",
+        "operationId": "create_schedule_api_v1_schedules_post",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduleIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        }
+      }
+    },
+    "/api/v1/schedules/preview": {
+      "post": {
+        "tags": [
+          "schedules"
+        ],
+        "summary": "The next occurrences of a recurrence (nothing is saved)",
+        "operationId": "preview_recurrence_api_v1_schedules_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecurrenceIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecurrencePreviewOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/schedules/timeline": {
+      "get": {
+        "tags": [
+          "schedules"
+        ],
+        "summary": "Past jobs and planned runs in a window",
+        "description": "``jobs``: every job that existed in the window (created before its end, finished after its\nstart or still active). ``planned``: occurrences of the enabled schedules between now and the\nend of the window, with the estimated duration of one run.",
+        "operationId": "timeline_api_v1_schedules_timeline_get",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "start",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "default: 7 days ago",
+              "title": "Start"
+            },
+            "description": "default: 7 days ago"
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "default: 14 days ahead",
+              "title": "End"
+            },
+            "description": "default: 14 days ahead"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimelineOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/schedules/{schedule_id}": {
+      "get": {
+        "tags": [
+          "schedules"
+        ],
+        "summary": "One recurring job",
+        "operationId": "get_schedule_api_v1_schedules__schedule_id__get",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "schedule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Schedule Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "schedules"
+        ],
+        "summary": "Change a recurring job (pause it with enabled=false)",
+        "operationId": "update_schedule_api_v1_schedules__schedule_id__patch",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "schedule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Schedule Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SchedulePatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "schedules"
+        ],
+        "summary": "Delete a recurring job (its past jobs are kept)",
+        "operationId": "delete_schedule_api_v1_schedules__schedule_id__delete",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "schedule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Schedule Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/schedules/{schedule_id}/run": {
+      "post": {
+        "tags": [
+          "schedules"
+        ],
+        "summary": "Run the job of a schedule now (the next occurrences stay as planned)",
+        "operationId": "run_schedule_now_api_v1_schedules__schedule_id__run_post",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "schedule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Schedule Id"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobOut"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pricing/settings": {
+      "get": {
+        "tags": [
+          "pricing"
+        ],
+        "summary": "The saved pricing rule",
+        "operationId": "get_settings_api_v1_pricing_settings_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PricingSettingsOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "pricing"
+        ],
+        "summary": "Save the pricing rule",
+        "description": "Used by the next ``shop_price_update`` job (run it, or schedule it on the Planning page).",
+        "operationId": "save_settings_api_v1_pricing_settings_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PricingSettingsSave"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PricingSettingsOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/pricing/preview": {
+      "post": {
+        "tags": [
+          "pricing"
+        ],
+        "summary": "Compute the prices with the saved rule, or with an unsaved one (nothing is saved)",
+        "description": "Every active reference product is priced; ``summary`` covers them all, ``items`` the page of\nthe filtered ones. ``shop_price`` is the price last sent to the shop (``change`` sorts the\nbiggest differences first).",
+        "operationId": "preview_api_v1_pricing_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PricingPreviewIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PricingPreviewOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/api/v1/categories": {
@@ -9001,7 +9584,8 @@
               "matching",
               "api_price_refresh",
               "ai_review",
-              "shop_export"
+              "shop_export",
+              "shop_price_update"
             ],
             "title": "Task"
           },
@@ -9255,7 +9839,8 @@
               "matching",
               "api_price_refresh",
               "ai_review",
-              "shop_export"
+              "shop_export",
+              "shop_price_update"
             ],
             "title": "Task"
           },
@@ -9383,6 +9968,18 @@
             ],
             "title": "Resumed From Job Id",
             "description": "the job this one restarts (manual or automatic)"
+          },
+          "schedule_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Id",
+            "description": "the recurring schedule that enqueued it"
           },
           "step": {
             "anyOf": [
@@ -11411,6 +12008,100 @@
         "type": "object",
         "title": "ObservationUpdate"
       },
+      "OfferQuoteOut": {
+        "properties": {
+          "competitor_key": {
+            "type": "string",
+            "title": "Competitor Key"
+          },
+          "competitor_name": {
+            "type": "string",
+            "title": "Competitor Name"
+          },
+          "product_id": {
+            "type": "integer",
+            "title": "Product Id"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "match_status": {
+            "type": "string",
+            "title": "Match Status"
+          },
+          "net_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Price"
+          },
+          "observed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed At"
+          },
+          "used": {
+            "type": "boolean",
+            "title": "Used"
+          },
+          "excluded_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excluded Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "competitor_key",
+          "competitor_name",
+          "product_id",
+          "title",
+          "url",
+          "match_status",
+          "net_price",
+          "observed_at",
+          "used",
+          "excluded_reason"
+        ],
+        "title": "OfferQuoteOut"
+      },
       "Page_BannedCategoryOut_": {
         "properties": {
           "items": {
@@ -11803,6 +12494,235 @@
         ],
         "title": "PricePosition"
       },
+      "PriceQuoteOut": {
+        "properties": {
+          "product_id": {
+            "type": "integer",
+            "title": "Product Id"
+          },
+          "reference": {
+            "type": "string",
+            "title": "Reference"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "image_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Url"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "list_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "List Price"
+          },
+          "cost": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost"
+          },
+          "cost_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "api",
+                  "list"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Source"
+          },
+          "cost_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Note"
+          },
+          "reference_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Price"
+          },
+          "target_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Price"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "gross_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gross Price"
+          },
+          "margin_percent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Margin Percent"
+          },
+          "vs_list_percent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vs List Percent"
+          },
+          "rule": {
+            "type": "string",
+            "enum": [
+              "competitor",
+              "formula",
+              "min_margin",
+              "max_margin",
+              "list_cap",
+              "fallback",
+              "no_price"
+            ],
+            "title": "Rule"
+          },
+          "explanation": {
+            "type": "string",
+            "title": "Explanation"
+          },
+          "offers": {
+            "items": {
+              "$ref": "#/components/schemas/OfferQuoteOut"
+            },
+            "type": "array",
+            "title": "Offers"
+          },
+          "shop_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shop Price",
+            "description": "price excl. VAT last sent to the shop"
+          },
+          "shop_price_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shop Price At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "product_id",
+          "reference",
+          "title",
+          "image_url",
+          "category",
+          "list_price",
+          "cost",
+          "cost_source",
+          "cost_note",
+          "reference_price",
+          "target_price",
+          "price",
+          "gross_price",
+          "margin_percent",
+          "vs_list_percent",
+          "rule",
+          "explanation",
+          "offers"
+        ],
+        "title": "PriceQuoteOut"
+      },
       "PriceRefreshJobIn": {
         "properties": {
           "task": {
@@ -12047,6 +12967,748 @@
         ],
         "title": "PriceTrend",
         "description": "Last change of the \"from\" price (first tier) between two captures with the same currency,\nunit basis and tax mode."
+      },
+      "PricingPreviewIn": {
+        "properties": {
+          "settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PricingSettingsIn"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "unsaved rule to try (default: the saved one)"
+          },
+          "search": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Search",
+            "description": "reference or title"
+          },
+          "rule": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "competitor",
+                  "formula",
+                  "min_margin",
+                  "max_margin",
+                  "list_cap",
+                  "fallback",
+                  "no_price"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule"
+          },
+          "with_competitors": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "With Competitors",
+            "description": "true = at least one competitor price kept"
+          },
+          "sort": {
+            "type": "string",
+            "enum": [
+              "reference",
+              "margin",
+              "vs_list",
+              "change"
+            ],
+            "title": "Sort",
+            "default": "reference"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Offset",
+            "default": 0
+          },
+          "limit": {
+            "type": "integer",
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "default": 50
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PricingPreviewIn"
+      },
+      "PricingPreviewOut": {
+        "properties": {
+          "summary": {
+            "$ref": "#/components/schemas/PricingSummaryOut",
+            "description": "over every reference product (filters ignored)"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "description": "products matching the filters"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PriceQuoteOut"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "summary",
+          "total",
+          "items"
+        ],
+        "title": "PricingPreviewOut"
+      },
+      "PricingSettingsIn": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "rule",
+              "formula"
+            ],
+            "title": "Mode",
+            "description": "rule = reference price + adjustment; formula = the formula below",
+            "default": "rule"
+          },
+          "formula": {
+            "type": "string",
+            "maxLength": 1000,
+            "title": "Formula",
+            "description": "price excl. VAT per sales unit. Variables: cost, list_price, api_cost, cheapest, median, average, highest, offers, and each competitor key (its cheapest kept price). Functions: min, max, if, coalesce, round_to, round_up, round_down, abs. Margin limits and rounding still apply.",
+            "default": "if(offers > 0, max(cheapest * 0.97, cost * 1.10), cost * 1.25)"
+          },
+          "reference": {
+            "type": "string",
+            "enum": [
+              "cheapest",
+              "median",
+              "average"
+            ],
+            "title": "Reference",
+            "description": "which of the kept competitor prices is followed",
+            "default": "cheapest"
+          },
+          "adjust_percent": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 200.0,
+                "minimum": -90.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Adjust Percent",
+            "description": "-3 = 3 % below the reference",
+            "default": "-3"
+          },
+          "competitors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Competitors",
+            "description": "competitor keys followed; empty = all"
+          },
+          "include_auto_matched": {
+            "type": "boolean",
+            "title": "Include Auto Matched",
+            "description": "false = validated matches only",
+            "default": true
+          },
+          "max_price_age_days": {
+            "type": "integer",
+            "maximum": 3650.0,
+            "minimum": 1.0,
+            "title": "Max Price Age Days",
+            "description": "older competitor prices are ignored",
+            "default": 60
+          },
+          "max_price_ratio": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Max Price Ratio",
+            "description": "competitor prices N times above/below the Antalis price are ignored",
+            "default": "3"
+          },
+          "unknown_tax_is_incl": {
+            "type": "boolean",
+            "title": "Unknown Tax Is Incl",
+            "description": "competitor prices of unknown tax mode include VAT",
+            "default": false
+          },
+          "use_api_cost": {
+            "type": "boolean",
+            "title": "Use Api Cost",
+            "description": "cost = Antalis customer price (pricing API) when available",
+            "default": true
+          },
+          "list_discount_percent": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMaximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "List Discount Percent",
+            "description": "cost = Antalis list price minus this, without API price",
+            "default": "0"
+          },
+          "min_margin_percent": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1000.0,
+                "minimum": -50.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Min Margin Percent",
+            "default": "10"
+          },
+          "max_margin_percent": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 10000.0,
+                "minimum": -50.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Margin Percent"
+          },
+          "fallback_margin_percent": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1000.0,
+                "minimum": -50.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Fallback Margin Percent",
+            "description": "when no competitor price",
+            "default": "25"
+          },
+          "cap_at_list_price": {
+            "type": "boolean",
+            "title": "Cap At List Price",
+            "description": "never above the Antalis list price",
+            "default": false
+          },
+          "round_to": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Round To",
+            "default": "0.01"
+          },
+          "vat_percent": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 30.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Vat Percent",
+            "default": "20"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PricingSettingsIn",
+        "description": "The pricing rule. Percentages are on the cost (margins) or on the reference price (adjustment)."
+      },
+      "PricingSettingsOut": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "rule",
+              "formula"
+            ],
+            "title": "Mode",
+            "description": "rule = reference price + adjustment; formula = the formula below",
+            "default": "rule"
+          },
+          "formula": {
+            "type": "string",
+            "maxLength": 1000,
+            "title": "Formula",
+            "description": "price excl. VAT per sales unit. Variables: cost, list_price, api_cost, cheapest, median, average, highest, offers, and each competitor key (its cheapest kept price). Functions: min, max, if, coalesce, round_to, round_up, round_down, abs. Margin limits and rounding still apply.",
+            "default": "if(offers > 0, max(cheapest * 0.97, cost * 1.10), cost * 1.25)"
+          },
+          "reference": {
+            "type": "string",
+            "enum": [
+              "cheapest",
+              "median",
+              "average"
+            ],
+            "title": "Reference",
+            "description": "which of the kept competitor prices is followed",
+            "default": "cheapest"
+          },
+          "adjust_percent": {
+            "type": "string",
+            "title": "Adjust Percent",
+            "description": "-3 = 3 % below the reference",
+            "default": "-3"
+          },
+          "competitors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Competitors",
+            "description": "competitor keys followed; empty = all"
+          },
+          "include_auto_matched": {
+            "type": "boolean",
+            "title": "Include Auto Matched",
+            "description": "false = validated matches only",
+            "default": true
+          },
+          "max_price_age_days": {
+            "type": "integer",
+            "maximum": 3650.0,
+            "minimum": 1.0,
+            "title": "Max Price Age Days",
+            "description": "older competitor prices are ignored",
+            "default": 60
+          },
+          "max_price_ratio": {
+            "type": "string",
+            "title": "Max Price Ratio",
+            "description": "competitor prices N times above/below the Antalis price are ignored",
+            "default": "3"
+          },
+          "unknown_tax_is_incl": {
+            "type": "boolean",
+            "title": "Unknown Tax Is Incl",
+            "description": "competitor prices of unknown tax mode include VAT",
+            "default": false
+          },
+          "use_api_cost": {
+            "type": "boolean",
+            "title": "Use Api Cost",
+            "description": "cost = Antalis customer price (pricing API) when available",
+            "default": true
+          },
+          "list_discount_percent": {
+            "type": "string",
+            "title": "List Discount Percent",
+            "description": "cost = Antalis list price minus this, without API price",
+            "default": "0"
+          },
+          "min_margin_percent": {
+            "type": "string",
+            "title": "Min Margin Percent",
+            "default": "10"
+          },
+          "max_margin_percent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Margin Percent"
+          },
+          "fallback_margin_percent": {
+            "type": "string",
+            "title": "Fallback Margin Percent",
+            "description": "when no competitor price",
+            "default": "25"
+          },
+          "cap_at_list_price": {
+            "type": "boolean",
+            "title": "Cap At List Price",
+            "description": "never above the Antalis list price",
+            "default": false
+          },
+          "round_to": {
+            "type": "string",
+            "title": "Round To",
+            "default": "0.01"
+          },
+          "vat_percent": {
+            "type": "string",
+            "title": "Vat Percent",
+            "default": "20"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By"
+          },
+          "reference_competitor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Competitor",
+            "description": "the competitor sold in the shop (Antalis)"
+          },
+          "competitors_available": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Competitors Available",
+            "description": "key and name"
+          }
+        },
+        "type": "object",
+        "title": "PricingSettingsOut"
+      },
+      "PricingSettingsSave": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "rule",
+              "formula"
+            ],
+            "title": "Mode",
+            "description": "rule = reference price + adjustment; formula = the formula below",
+            "default": "rule"
+          },
+          "formula": {
+            "type": "string",
+            "maxLength": 1000,
+            "title": "Formula",
+            "description": "price excl. VAT per sales unit. Variables: cost, list_price, api_cost, cheapest, median, average, highest, offers, and each competitor key (its cheapest kept price). Functions: min, max, if, coalesce, round_to, round_up, round_down, abs. Margin limits and rounding still apply.",
+            "default": "if(offers > 0, max(cheapest * 0.97, cost * 1.10), cost * 1.25)"
+          },
+          "reference": {
+            "type": "string",
+            "enum": [
+              "cheapest",
+              "median",
+              "average"
+            ],
+            "title": "Reference",
+            "description": "which of the kept competitor prices is followed",
+            "default": "cheapest"
+          },
+          "adjust_percent": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 200.0,
+                "minimum": -90.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Adjust Percent",
+            "description": "-3 = 3 % below the reference",
+            "default": "-3"
+          },
+          "competitors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Competitors",
+            "description": "competitor keys followed; empty = all"
+          },
+          "include_auto_matched": {
+            "type": "boolean",
+            "title": "Include Auto Matched",
+            "description": "false = validated matches only",
+            "default": true
+          },
+          "max_price_age_days": {
+            "type": "integer",
+            "maximum": 3650.0,
+            "minimum": 1.0,
+            "title": "Max Price Age Days",
+            "description": "older competitor prices are ignored",
+            "default": 60
+          },
+          "max_price_ratio": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Max Price Ratio",
+            "description": "competitor prices N times above/below the Antalis price are ignored",
+            "default": "3"
+          },
+          "unknown_tax_is_incl": {
+            "type": "boolean",
+            "title": "Unknown Tax Is Incl",
+            "description": "competitor prices of unknown tax mode include VAT",
+            "default": false
+          },
+          "use_api_cost": {
+            "type": "boolean",
+            "title": "Use Api Cost",
+            "description": "cost = Antalis customer price (pricing API) when available",
+            "default": true
+          },
+          "list_discount_percent": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMaximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "List Discount Percent",
+            "description": "cost = Antalis list price minus this, without API price",
+            "default": "0"
+          },
+          "min_margin_percent": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1000.0,
+                "minimum": -50.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Min Margin Percent",
+            "default": "10"
+          },
+          "max_margin_percent": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 10000.0,
+                "minimum": -50.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Margin Percent"
+          },
+          "fallback_margin_percent": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1000.0,
+                "minimum": -50.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Fallback Margin Percent",
+            "description": "when no competitor price",
+            "default": "25"
+          },
+          "cap_at_list_price": {
+            "type": "boolean",
+            "title": "Cap At List Price",
+            "description": "never above the Antalis list price",
+            "default": false
+          },
+          "round_to": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Round To",
+            "default": "0.01"
+          },
+          "vat_percent": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 30.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Vat Percent",
+            "default": "20"
+          },
+          "updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PricingSettingsSave"
+      },
+      "PricingSummaryOut": {
+        "properties": {
+          "products": {
+            "type": "integer",
+            "title": "Products"
+          },
+          "priced": {
+            "type": "integer",
+            "title": "Priced"
+          },
+          "with_competitors": {
+            "type": "integer",
+            "title": "With Competitors"
+          },
+          "by_rule": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "By Rule"
+          },
+          "median_margin_percent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Margin Percent"
+          },
+          "median_vs_list_percent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Vs List Percent"
+          },
+          "changes": {
+            "type": "integer",
+            "title": "Changes",
+            "description": "priced products whose price differs from the one last sent to the shop"
+          }
+        },
+        "type": "object",
+        "required": [
+          "products",
+          "priced",
+          "with_competitors",
+          "by_rule",
+          "median_margin_percent",
+          "median_vs_list_percent",
+          "changes"
+        ],
+        "title": "PricingSummaryOut"
       },
       "ProductAnalysisOut": {
         "properties": {
@@ -13271,6 +14933,109 @@
         ],
         "title": "ReasonOut"
       },
+      "RecurrenceIn": {
+        "properties": {
+          "every": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Every",
+            "description": "every N units",
+            "default": 1
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "hours",
+              "days",
+              "weeks",
+              "months"
+            ],
+            "title": "Unit"
+          },
+          "at_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At Time",
+            "description": "HH:MM local time (days, weeks, months)"
+          },
+          "weekdays": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Weekdays",
+            "description": "0 = Monday ... 6 = Sunday (weeks)"
+          },
+          "day_of_month": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 31.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day Of Month",
+            "description": "months; the last day when the month is shorter"
+          },
+          "timezone": {
+            "type": "string",
+            "title": "Timezone",
+            "default": "Europe/Paris"
+          },
+          "starts_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Starts At",
+            "description": "first possible occurrence (default: now)"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "unit"
+        ],
+        "title": "RecurrenceIn"
+      },
+      "RecurrencePreviewOut": {
+        "properties": {
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "upcoming": {
+            "items": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "type": "array",
+            "title": "Upcoming"
+          }
+        },
+        "type": "object",
+        "required": [
+          "description",
+          "upcoming"
+        ],
+        "title": "RecurrencePreviewOut"
+      },
       "RejectIn": {
         "properties": {
           "decided_by": {
@@ -13848,6 +15613,565 @@
         ],
         "title": "RunOut"
       },
+      "ScheduleIn": {
+        "properties": {
+          "every": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Every",
+            "description": "every N units",
+            "default": 1
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "hours",
+              "days",
+              "weeks",
+              "months"
+            ],
+            "title": "Unit"
+          },
+          "at_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At Time",
+            "description": "HH:MM local time (days, weeks, months)"
+          },
+          "weekdays": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Weekdays",
+            "description": "0 = Monday ... 6 = Sunday (weeks)"
+          },
+          "day_of_month": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 31.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day Of Month",
+            "description": "months; the last day when the month is shorter"
+          },
+          "timezone": {
+            "type": "string",
+            "title": "Timezone",
+            "default": "Europe/Paris"
+          },
+          "starts_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Starts At",
+            "description": "first possible occurrence (default: now)"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "competitor": {
+            "type": "string",
+            "title": "Competitor",
+            "description": "competitor key"
+          },
+          "job": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CatalogSyncJobIn"
+              },
+              {
+                "$ref": "#/components/schemas/PriceRefreshJobIn"
+              },
+              {
+                "$ref": "#/components/schemas/MatchingJobIn"
+              },
+              {
+                "$ref": "#/components/schemas/ApiPriceRefreshJobIn"
+              },
+              {
+                "$ref": "#/components/schemas/AiReviewJobIn"
+              },
+              {
+                "$ref": "#/components/schemas/ShopExportJobIn"
+              },
+              {
+                "$ref": "#/components/schemas/ShopPriceJobIn"
+              }
+            ],
+            "title": "Job",
+            "discriminator": {
+              "propertyName": "task",
+              "mapping": {
+                "ai_review": "#/components/schemas/AiReviewJobIn",
+                "api_price_refresh": "#/components/schemas/ApiPriceRefreshJobIn",
+                "catalog_sync": "#/components/schemas/CatalogSyncJobIn",
+                "matching": "#/components/schemas/MatchingJobIn",
+                "price_refresh": "#/components/schemas/PriceRefreshJobIn",
+                "shop_export": "#/components/schemas/ShopExportJobIn",
+                "shop_price_update": "#/components/schemas/ShopPriceJobIn"
+              }
+            }
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": true
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "unit",
+          "name",
+          "competitor",
+          "job"
+        ],
+        "title": "ScheduleIn"
+      },
+      "ScheduleOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "competitor_id": {
+            "type": "integer",
+            "title": "Competitor Id"
+          },
+          "competitor_key": {
+            "type": "string",
+            "title": "Competitor Key"
+          },
+          "competitor_name": {
+            "type": "string",
+            "title": "Competitor Name"
+          },
+          "task": {
+            "type": "string",
+            "enum": [
+              "catalog_sync",
+              "price_refresh",
+              "matching",
+              "api_price_refresh",
+              "ai_review",
+              "shop_export",
+              "shop_price_update"
+            ],
+            "title": "Task"
+          },
+          "task_label": {
+            "type": "string",
+            "title": "Task Label"
+          },
+          "options": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Options"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "every": {
+            "type": "integer",
+            "title": "Every"
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "hours",
+              "days",
+              "weeks",
+              "months"
+            ],
+            "title": "Unit"
+          },
+          "at_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At Time"
+          },
+          "weekdays": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Weekdays"
+          },
+          "day_of_month": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day Of Month"
+          },
+          "timezone": {
+            "type": "string",
+            "title": "Timezone"
+          },
+          "starts_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Starts At"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "description": "the recurrence in words, e.g. 'every week on Mon, Thu at 03:00'"
+          },
+          "next_run_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Run At"
+          },
+          "upcoming": {
+            "items": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "type": "array",
+            "title": "Upcoming",
+            "description": "the next occurrences (at most 5)"
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "last_outcome": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "enqueued",
+                  "waiting",
+                  "skipped",
+                  "refused"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Outcome"
+          },
+          "last_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Message"
+          },
+          "last_job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "estimated_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Seconds",
+            "description": "estimated duration of one run"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "competitor_id",
+          "competitor_key",
+          "competitor_name",
+          "task",
+          "task_label",
+          "options",
+          "enabled",
+          "every",
+          "unit",
+          "at_time",
+          "weekdays",
+          "day_of_month",
+          "timezone",
+          "starts_at",
+          "description",
+          "next_run_at",
+          "upcoming",
+          "last_run_at",
+          "last_outcome",
+          "last_message",
+          "last_job",
+          "created_by",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ScheduleOut"
+      },
+      "SchedulePatch": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "job": {
+            "anyOf": [
+              {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/CatalogSyncJobIn"
+                  },
+                  {
+                    "$ref": "#/components/schemas/PriceRefreshJobIn"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MatchingJobIn"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ApiPriceRefreshJobIn"
+                  },
+                  {
+                    "$ref": "#/components/schemas/AiReviewJobIn"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ShopExportJobIn"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ShopPriceJobIn"
+                  }
+                ],
+                "discriminator": {
+                  "propertyName": "task",
+                  "mapping": {
+                    "ai_review": "#/components/schemas/AiReviewJobIn",
+                    "api_price_refresh": "#/components/schemas/ApiPriceRefreshJobIn",
+                    "catalog_sync": "#/components/schemas/CatalogSyncJobIn",
+                    "matching": "#/components/schemas/MatchingJobIn",
+                    "price_refresh": "#/components/schemas/PriceRefreshJobIn",
+                    "shop_export": "#/components/schemas/ShopExportJobIn",
+                    "shop_price_update": "#/components/schemas/ShopPriceJobIn"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job"
+          },
+          "every": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Every"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "hours",
+                  "days",
+                  "weeks",
+                  "months"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "at_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At Time"
+          },
+          "weekdays": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weekdays"
+          },
+          "day_of_month": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 31.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day Of Month"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          },
+          "starts_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Starts At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "SchedulePatch",
+        "description": "Every field is optional; ``job`` replaces the task and its options."
+      },
       "ShopExportJobIn": {
         "properties": {
           "task": {
@@ -13923,6 +16247,58 @@
         "type": "object",
         "title": "ShopExportOptionsIn",
         "description": "Options of an export of scraped products to the shop (Shopware). Give the Antalis references\nto export (the products must have been scraped), a category, or both."
+      },
+      "ShopPriceJobIn": {
+        "properties": {
+          "task": {
+            "type": "string",
+            "const": "shop_price_update",
+            "title": "Task"
+          },
+          "options": {
+            "$ref": "#/components/schemas/ShopPriceOptionsIn"
+          }
+        },
+        "type": "object",
+        "required": [
+          "task"
+        ],
+        "title": "ShopPriceJobIn"
+      },
+      "ShopPriceOptionsIn": {
+        "properties": {
+          "references": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 5000,
+            "title": "References",
+            "description": "only these catalog references (empty = all)"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          },
+          "force": {
+            "type": "boolean",
+            "title": "Force",
+            "description": "also send the prices equal to the ones last sent",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ShopPriceOptionsIn",
+        "description": "Options of a shop price update: the selling prices of the saved pricing rule are sent to the\nproducts already in the shop."
       },
       "SignalOut": {
         "properties": {
@@ -14176,6 +16552,89 @@
           "allowed"
         ],
         "title": "TaskAvailability"
+      },
+      "TimelineOccurrence": {
+        "properties": {
+          "schedule_id": {
+            "type": "integer",
+            "title": "Schedule Id"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          },
+          "estimated_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "schedule_id",
+          "at",
+          "estimated_seconds"
+        ],
+        "title": "TimelineOccurrence"
+      },
+      "TimelineOut": {
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Start"
+          },
+          "end": {
+            "type": "string",
+            "format": "date-time",
+            "title": "End"
+          },
+          "now": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Now"
+          },
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/JobOut"
+            },
+            "type": "array",
+            "title": "Jobs",
+            "description": "jobs created, running or finished in the window"
+          },
+          "planned": {
+            "items": {
+              "$ref": "#/components/schemas/TimelineOccurrence"
+            },
+            "type": "array",
+            "title": "Planned",
+            "description": "future occurrences of the enabled schedules"
+          },
+          "schedules": {
+            "items": {
+              "$ref": "#/components/schemas/ScheduleOut"
+            },
+            "type": "array",
+            "title": "Schedules"
+          }
+        },
+        "type": "object",
+        "required": [
+          "start",
+          "end",
+          "now",
+          "jobs",
+          "planned",
+          "schedules"
+        ],
+        "title": "TimelineOut"
       },
       "UnbanIn": {
         "properties": {
