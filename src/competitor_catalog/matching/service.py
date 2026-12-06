@@ -1,6 +1,6 @@
 """Product matching, database side: eligibility, change detection, runs, human decisions.
 
-Data model (see README "Product matching"):
+Data model (see docs/scraper.md "Product matching"):
 
 * ``product_matches`` - exactly one row per competitor product: its current status, the
   associated / proposed reference product, scores, the hashes it was computed from, the

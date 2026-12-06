@@ -236,12 +236,35 @@ def test_shutdown_interrupts_running_job(factory, config_dir):
 
 def test_startup_closes_jobs_left_running_by_a_dead_worker(env, factory, config_dir):
     job_id = env.enqueue("catalog_sync")
-    assert jobs.claim_jobs(factory, "dead-worker", 5) == [job_id]
+    assert jobs.claim_jobs(factory, "old-worker", 5) == [job_id]
     assert jobs.claim_jobs(factory, "other", 5) == []  # claimed once only
-    Env(factory, config_dir)  # a new worker process starts
+    Env(factory, config_dir)  # a new worker starts while the old one still runs (deploy overlap)
+    assert env.job(job_id).status == "running"
+    with transaction(factory) as s:  # the old worker is gone: no heartbeat any more
+        s.get(WorkerJob, job_id).heartbeat_at = utcnow() - timedelta(minutes=10)
+    Env(factory, config_dir)
     job = env.job(job_id)
     assert job.status == "interrupted"
     assert env.notifications()[-1].kind == "job_interrupted"
+
+
+def test_dispatcher_keeps_the_heartbeat_of_its_jobs(env, factory):
+    job_id = env.enqueue("catalog_sync")
+    jobs.claim_jobs(factory, env.dispatcher.instance, 1)
+    env.dispatcher.threads[job_id] = threading.Thread()  # a job that is busy (no progress written)
+    with transaction(factory) as s:
+        s.get(WorkerJob, job_id).heartbeat_at = utcnow() - timedelta(minutes=10)
+    env.dispatcher.heartbeat()
+    assert utcnow() - env.job(job_id).heartbeat_at < timedelta(seconds=30)
+    del env.dispatcher.threads[job_id]
+
+
+def test_job_left_running_by_its_thread_is_failed(env, factory):
+    job_id = env.enqueue("catalog_sync")
+    jobs.claim_jobs(factory, env.dispatcher.instance, 1)
+    assert jobs.fail_unclosed_jobs(factory, "another-instance", [job_id]) == []
+    assert jobs.fail_unclosed_jobs(factory, env.dispatcher.instance, [job_id]) == [job_id]
+    assert env.job(job_id).status == "failed"
 
 
 def test_stale_job_of_another_instance_is_closed(env, factory):
@@ -290,26 +313,6 @@ def test_heartbeat_is_written(env):
     with transaction(env.factory) as s:
         beat = s.get(ServiceHeartbeat, "worker")
     assert beat.instance == env.dispatcher.instance
-
-
-def test_opt_in_scheduler_enqueues_the_first_catalog_sync(factory, config_dir):
-    from competitor_catalog.services.worker import WorkerConfig
-
-    env = Env(factory, config_dir)
-    schedule = WorkerConfig(
-        competitors=[],
-        catalog_interval=timedelta(days=180),
-        price_interval=timedelta(days=7),
-        retry_after_failure=timedelta(hours=6),
-        poll_seconds=0,
-        stale_run_after=timedelta(minutes=30),
-    )
-    created = env.dispatcher.schedule_due_jobs(schedule)
-    assert len(created) == 1 and env.job(created[0]).requested_by == "scheduler"
-    assert env.dispatcher.schedule_due_jobs(schedule) == []  # busy
-    with transaction(factory) as s:
-        jobs.request_cancel(s, s.get(WorkerJob, created[0]))
-    assert env.dispatcher.schedule_due_jobs(schedule) == []  # user cancelled: not restarted at once
 
 
 def test_threads_are_isolated_per_competitor(factory, tmp_path):

@@ -112,7 +112,8 @@ def supports_shop_export(competitor: Competitor | CompetitorConfig) -> bool:
 REFUSALS = {
     "shop_export_unsupported": "this competitor is not exported to the shop (options.shop_export of its config)",
     "shop_export_not_configured": (
-        "the shop is not configured (SHOPWARE_URL, SHOPWARE_CLIENT_ID, SHOPWARE_CLIENT_SECRET)"
+        "the shop is not configured (SHOPWARE_URL, and SHOPWARE_CLIENT_ID + SHOPWARE_CLIENT_SECRET"
+        " or SHOPWARE_ADMIN_USER + SHOPWARE_ADMIN_PASSWORD)"
     ),
 }
 
@@ -790,6 +791,9 @@ class ShopExport:
             payload["price"] = price_payload(net, ctx)
             if export.placeholder_price is None:
                 self.counters["products_without_price"] += 1
+                if payload.get("active"):  # never publish a product at 0 EUR
+                    payload["active"] = False
+                    self.counters["products_kept_inactive_without_price"] += 1
 
         deletes = [] if is_new else self._stale_links(export.product_id, payload)
         self.client.sync([{"entity": "product", "action": "upsert", "payload": [payload]}, *deletes])

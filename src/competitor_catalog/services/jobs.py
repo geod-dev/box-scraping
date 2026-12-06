@@ -62,6 +62,9 @@ from competitor_catalog.shopware import ShopwareAuthError
 
 log = logging.getLogger(__name__)
 
+FINALIZE_ATTEMPTS = 4
+FINALIZE_RETRY_SECONDS = 2.0
+
 TASKS = (
     "catalog_sync",
     "price_refresh",
@@ -522,23 +525,17 @@ def claim_jobs(factory: sessionmaker[Session], instance: str, limit: int) -> lis
         return sorted(r[0] for r in rows)
 
 
-def interrupt_orphan_jobs(
-    factory: sessionmaker[Session], instance: str, stale_after: timedelta | None = None
-) -> list[int]:
-    """Close running/paused jobs whose worker is gone.
-
-    ``stale_after=None`` (worker start-up): every running job of another instance; otherwise
-    only those without heartbeat for ``stale_after``.
-    """
+def interrupt_orphan_jobs(factory: sessionmaker[Session], instance: str, stale_after: timedelta) -> list[int]:
+    """Close the running/paused jobs of other worker instances without heartbeat for
+    ``stale_after``: their worker is gone (the dispatcher of a live worker refreshes the
+    heartbeat of its jobs on every tick)."""
     with transaction(factory) as session:
+        limit = utcnow() - stale_after
         stmt = select(WorkerJob).where(
-            WorkerJob.status.in_(("running", "paused")), WorkerJob.claimed_by.is_distinct_from(instance)
+            WorkerJob.status.in_(("running", "paused")),
+            WorkerJob.claimed_by.is_distinct_from(instance),
+            text("coalesce(worker_jobs.heartbeat_at, worker_jobs.started_at) < :limit").bindparams(limit=limit),
         )
-        if stale_after is not None:
-            limit = utcnow() - stale_after
-            stmt = stmt.where(
-                text("coalesce(worker_jobs.heartbeat_at, worker_jobs.started_at) < :limit").bindparams(limit=limit)
-            )
         jobs = list(session.scalars(stmt.with_for_update(skip_locked=True)))
         for job in jobs:
             job.status = "interrupted"
@@ -872,11 +869,15 @@ def run_job(
 ) -> str:
     """Execute a claimed (running) job to the end; returns its final status. Never raises."""
     stop_event = stop_event or threading.Event()
-    with transaction(factory) as session:
-        job = session.get(WorkerJob, job_id)
-        competitor = session.get(Competitor, job.competitor_id)
-        key = competitor.key
-        task, options = job.task, dict(job.options)
+    try:
+        with transaction(factory) as session:
+            job = session.get(WorkerJob, job_id)
+            competitor = session.get(Competitor, job.competitor_id)
+            key = competitor.key
+            task, options = job.task, dict(job.options)
+    except Exception:  # database unreachable: the dispatcher closes the job (fail_unclosed_jobs)
+        log.exception("could not read job #%s", job_id)
+        return "failed"
     observer: JobObserver | None = None
     status, error = "failed", None
     fetcher = None
@@ -1011,13 +1012,41 @@ def run_job(
                 close()
             except Exception:
                 log.exception("could not close the fetcher")
-    try:
-        finalize_job(factory, job_id, status, error, observer)
-    except Exception:
-        log.exception("could not finalize job #%s", job_id)
+    for attempt in range(FINALIZE_ATTEMPTS):  # a database blip must not leave the job "running"
+        try:
+            finalize_job(factory, job_id, status, error, observer)
+            break
+        except Exception:
+            log.exception("could not finalize job #%s (attempt %d)", job_id, attempt + 1)
+            if attempt + 1 < FINALIZE_ATTEMPTS:
+                time.sleep(FINALIZE_RETRY_SECONDS * (attempt + 1))
     if task in ("catalog_sync", "price_refresh") and status in ("succeeded", "partial"):
         detect_matching_changes(factory, job_id)
     return status
+
+
+def fail_unclosed_jobs(factory: sessionmaker[Session], instance: str, job_ids: list[int]) -> list[int]:
+    """Jobs whose thread ended while the job is still running/paused (run_job could not close
+    it) are closed as failed, so that they do not block their competitor."""
+    closed: list[int] = []
+    with transaction(factory) as session:
+        for job in session.scalars(
+            select(WorkerJob)
+            .where(
+                WorkerJob.id.in_(job_ids),
+                WorkerJob.claimed_by == instance,
+                WorkerJob.status.in_(("running", "paused")),
+            )
+            .with_for_update(skip_locked=True)
+        ):
+            job.status = "failed"
+            job.finished_at = utcnow()
+            job.step = "done"
+            job.error = job.error or "the job ended without being closed (database unavailable?): restart it"
+            closed.append(job.id)
+    if closed:
+        log.error("closed %d job(s) whose thread ended without closing them: %s", len(closed), closed)
+    return closed
 
 
 def detect_matching_changes(factory: sessionmaker[Session], job_id: int) -> None:

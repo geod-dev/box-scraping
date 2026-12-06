@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from sqlalchemy import exists, func, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
-from competitor_catalog.db.models import ScrapeRun, ScrapeRunItem
+from competitor_catalog.db.models import ScrapeRun, ScrapeRunItem, WorkerJob
 from competitor_catalog.db.session import transaction
 
 log = logging.getLogger(__name__)
@@ -169,3 +170,26 @@ class RunTracker:
             run.error = error
             run.finished_at = utcnow()
         log.info("%s run #%s finished: %s %s", self.operation, self.run_id, status, dict(self.counters))
+
+
+def abort_stale_runs(factory: sessionmaker[Session], older_than: timedelta) -> int:
+    """Runs left 'running' by a killed process (CLI, container restart) are closed as aborted.
+    The run of a job still running is left alone: closing the job closes its run."""
+    limit = utcnow() - older_than
+    active_job = exists(
+        select(WorkerJob.id).where(
+            WorkerJob.scrape_run_id == ScrapeRun.id, WorkerJob.status.in_(("queued", "running", "paused"))
+        )
+    )
+    with transaction(factory) as session:
+        result = session.execute(
+            update(ScrapeRun)
+            .where(
+                ScrapeRun.status == "running",
+                func.coalesce(ScrapeRun.heartbeat_at, ScrapeRun.started_at) < limit,
+                ~active_job,
+            )
+            .values(status="aborted", finished_at=utcnow(), error="process stopped (no heartbeat); closed by worker")
+            .execution_options(synchronize_session=False)
+        )
+        return result.rowcount or 0

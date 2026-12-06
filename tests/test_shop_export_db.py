@@ -233,8 +233,11 @@ def test_export_creates_then_updates_without_duplicates(factory, config_dir):
     assert [m["mediaId"] for m in a1["media"]] == [stable_id("media", f"{BASE}/img/A1-new.jpg")]  # old image unlinked
     assert again.counters["media_reused"] == 1 and again.counters["media_uploaded"] == 1  # sheet kept, new image
 
-    run(factory, competitor_id, shop, references=["A1"], activate=True, update_prices=True)
+    published = run(factory, competitor_id, shop, references=["A1", "A2"], activate=True, update_prices=True)
     assert a1["active"] is True and a1["price"][0]["net"] == 0.81
+    a2 = shop.table("product")[stable_id("product", "A2")]
+    assert a2["active"] is False  # never published at 0 EUR
+    assert published.counters["products_kept_inactive_without_price"] == 1
 
 
 def test_selection_failures_and_broken_media(factory, config_dir):

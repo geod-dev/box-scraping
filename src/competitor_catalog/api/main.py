@@ -106,7 +106,7 @@ def create_app(
         allow_origins=origins,
         allow_methods=["*"],
         allow_headers=["*"],
-        allow_credentials=origins != ["*"],
+        allow_credentials=False,  # authentication is a header (X-API-Key), never a cookie
     )
 
     @app.exception_handler(ApiError)

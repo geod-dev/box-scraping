@@ -1,9 +1,15 @@
 """Client of the Shopware 6 Admin API (the shop in ``shop/`` of the repository).
 
-Authentication: an *integration* (Shopware admin > Settings > System > Integrations, with the
-administrator role) gives an access key id and a secret, sent as OAuth client credentials
-(``SHOPWARE_CLIENT_ID`` / ``SHOPWARE_CLIENT_SECRET``, ``SHOPWARE_URL`` = the shop URL). The
-token lasts 10 minutes and is renewed transparently.
+Authentication (``SHOPWARE_URL`` = the shop URL), either:
+
+* an *integration* (Shopware admin > Settings > System > Integrations, with the administrator
+  role): its access key id and secret, sent as OAuth client credentials
+  (``SHOPWARE_CLIENT_ID`` / ``SHOPWARE_CLIENT_SECRET``). Preferred: it can be revoked alone;
+* or an administrator login (``SHOPWARE_ADMIN_USER`` / ``SHOPWARE_ADMIN_PASSWORD``), the OAuth
+  password grant of the administration. The all-in-one deployment uses it, so the scraper is
+  connected to the shop without a manual step.
+
+The token lasts 10 minutes and is renewed transparently.
 
 Writes go through the sync API (``POST /api/_action/sync``): one request upserts many records
 of several entities, in one database transaction. Records carry ids chosen by the caller
@@ -53,21 +59,47 @@ class ShopwareNotConfigured(ShopwareError):
 @dataclass(frozen=True)
 class ShopwareCredentials:
     url: str
-    client_id: str
-    client_secret: str
+    client_id: str = ""  # integration access key id
+    client_secret: str = ""
+    username: str = ""  # or an administrator login
+    password: str = ""
 
     @classmethod
     def from_env(cls) -> ShopwareCredentials | None:
-        """None when one of SHOPWARE_URL / SHOPWARE_CLIENT_ID / SHOPWARE_CLIENT_SECRET is missing."""
+        """None without SHOPWARE_URL, or without an integration (SHOPWARE_CLIENT_ID and
+        SHOPWARE_CLIENT_SECRET) and an administrator login (SHOPWARE_ADMIN_USER and
+        SHOPWARE_ADMIN_PASSWORD). The integration wins when both are set."""
         url = (os.environ.get("SHOPWARE_URL") or "").strip().rstrip("/")
         client_id = (os.environ.get("SHOPWARE_CLIENT_ID") or "").strip()
         secret = os.environ.get("SHOPWARE_CLIENT_SECRET") or ""
-        if not url or not client_id or not secret:
+        username = (os.environ.get("SHOPWARE_ADMIN_USER") or "").strip()
+        password = os.environ.get("SHOPWARE_ADMIN_PASSWORD") or ""
+        if not url:
             return None
-        return cls(url=url, client_id=client_id, client_secret=secret)
+        if client_id and secret:
+            return cls(url=url, client_id=client_id, client_secret=secret)
+        if username and password:
+            return cls(url=url, username=username, password=password)
+        return None
+
+    def token_request(self) -> dict[str, str]:
+        if self.client_id:
+            return {
+                "grant_type": "client_credentials",
+                "client_id": self.client_id,
+                "client_secret": self.client_secret,
+            }
+        return {
+            "grant_type": "password",
+            "client_id": "administration",
+            "scopes": "write",
+            "username": self.username,
+            "password": self.password,
+        }
 
     def __repr__(self) -> str:  # never print the secret
-        return f"ShopwareCredentials(url={self.url!r}, client_id={self.client_id!r})"
+        who = f"client_id={self.client_id!r}" if self.client_id else f"username={self.username!r}"
+        return f"ShopwareCredentials(url={self.url!r}, {who})"
 
 
 def _error_text(response: httpx.Response) -> tuple[str, list[dict[str, Any]]]:
@@ -125,11 +157,7 @@ class ShopwareClient:
             return self._token
         response = self.http.post(
             "/api/oauth/token",
-            json={
-                "grant_type": "client_credentials",
-                "client_id": self.credentials.client_id,
-                "client_secret": self.credentials.client_secret,
-            },
+            json=self.credentials.token_request(),
         )
         self.requests += 1
         if response.status_code in (400, 401, 403):

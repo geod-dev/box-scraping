@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy import func, select, text
 
 from competitor_catalog import __version__
@@ -26,14 +26,21 @@ router = APIRouter(tags=["system"])
 WORKER_OFFLINE_AFTER = timedelta(seconds=60)
 
 
-@router.get("/health", response_model=schemas.HealthOut, summary="Liveness of the API, database and worker")
-def health(session: SessionDep) -> schemas.HealthOut:
-    """No authentication. ``worker.online`` is false when the worker process has not sent a
-    heartbeat for 60 s: jobs can still be queued but will not start until it is back."""
+@router.get(
+    "/health",
+    response_model=schemas.HealthOut,
+    summary="Liveness of the API, database and worker",
+    responses={503: {"model": schemas.HealthOut, "description": "the database is unreachable"}},
+)
+def health(session: SessionDep, response: Response) -> schemas.HealthOut:
+    """No authentication. HTTP 503 when the database is unreachable (container healthchecks);
+    200 otherwise. ``worker.online`` is false when the worker process has not sent a heartbeat
+    for 60 s: jobs can still be queued but will not start until it is back."""
     try:
         session.execute(text("SELECT 1"))
         beat = session.get(ServiceHeartbeat, HEARTBEAT_NAME)
     except Exception:
+        response.status_code = 503
         return schemas.HealthOut(
             status="degraded", version=__version__, database=False, worker=schemas.WorkerServiceStatus(online=False)
         )
@@ -45,7 +52,6 @@ def health(session: SessionDep) -> schemas.HealthOut:
             started_at=beat.started_at,
             heartbeat_at=beat.heartbeat_at,
             running_jobs=beat.details.get("running_jobs", []),
-            auto_schedule=bool(beat.details.get("auto_schedule")),
         )
     return schemas.HealthOut(
         status="ok" if worker.online else "degraded", version=__version__, database=True, worker=worker

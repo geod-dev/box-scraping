@@ -1,6 +1,6 @@
 """PostgreSQL schema (SQLAlchemy 2.0 declarative). Migrations live in ``migrations/``.
 
-Design notes are in README.md ("Database model"); the key rules are:
+Design notes are in docs/scraper.md ("Database model"); the key rules are:
 
 * Categories/products are competitor-specific. Uniqueness: a category is identified by a
   real site id when the site exposes one (``external_id``), otherwise by canonical URL;

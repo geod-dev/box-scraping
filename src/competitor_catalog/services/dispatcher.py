@@ -19,11 +19,12 @@ import os
 import signal
 import socket
 import threading
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
 
-from sqlalchemy import select
+from sqlalchemy import update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -34,8 +35,7 @@ from competitor_catalog.db.models import ServiceHeartbeat, WorkerJob
 from competitor_catalog.db.session import transaction
 from competitor_catalog.matching.service import MatchingRuntime
 from competitor_catalog.services import jobs, schedules
-from competitor_catalog.services.runs import utcnow
-from competitor_catalog.services.worker import WorkerConfig, abort_stale_runs, load_history, next_operation
+from competitor_catalog.services.runs import abort_stale_runs, utcnow
 
 log = logging.getLogger(__name__)
 
@@ -46,20 +46,20 @@ HEARTBEAT_NAME = "worker"
 class DispatcherConfig:
     poll_seconds: float = 3.0
     max_concurrent_jobs: int = 4
-    stale_job_after: timedelta = timedelta(minutes=30)
-    shutdown_grace_seconds: float = 60.0
-    auto_schedule: WorkerConfig | None = None  # None = nothing runs unless requested
+    # Every tick refreshes the heartbeat of the jobs this worker runs: a job without heartbeat
+    # for this long belongs to a worker that is gone (killed, crashed).
+    stale_job_after: timedelta = timedelta(minutes=2)
+    # Below the stop grace period of the container (docker-compose: 90 s), for all jobs together.
+    shutdown_grace_seconds: float = 75.0
     auto_resume: bool = False  # restart jobs interrupted by a worker restart (env default: true)
 
     @classmethod
     def from_env(cls) -> DispatcherConfig:
-        auto = os.environ.get("AUTO_SCHEDULE", "false").strip().lower() in ("1", "true", "yes", "on")
         return cls(
             poll_seconds=float(os.environ.get("WORKER_POLL_SECONDS", "3")),
             max_concurrent_jobs=int(os.environ.get("WORKER_MAX_CONCURRENT_JOBS", "4")),
-            stale_job_after=timedelta(minutes=float(os.environ.get("STALE_JOB_MINUTES", "30"))),
-            shutdown_grace_seconds=float(os.environ.get("WORKER_SHUTDOWN_GRACE_SECONDS", "60")),
-            auto_schedule=WorkerConfig.from_env() if auto else None,
+            stale_job_after=timedelta(minutes=float(os.environ.get("STALE_JOB_MINUTES", "2"))),
+            shutdown_grace_seconds=float(os.environ.get("WORKER_SHUTDOWN_GRACE_SECONDS", "75")),
             auto_resume=os.environ.get("WORKER_AUTO_RESUME", "true").strip().lower() in ("1", "true", "yes", "on"),
         )
 
@@ -93,20 +93,17 @@ class Dispatcher:
     # ------------------------------------------------------------------ lifecycle
     def startup(self) -> None:
         self.reload_configs()
-        closed = jobs.interrupt_orphan_jobs(self.factory, self.instance, stale_after=None)
+        # Only the jobs of a worker that is gone: during a deploy the previous worker may still
+        # be finishing its jobs, and it keeps their heartbeat fresh until it stops.
+        closed = jobs.interrupt_orphan_jobs(self.factory, self.instance, stale_after=self.config.stale_job_after)
         if closed:
             log.warning("closed %d job(s) left running by a previous worker process: %s", len(closed), closed)
-        runs = abort_stale_runs(self.factory, timedelta(0))
+        runs = abort_stale_runs(self.factory, self.config.stale_job_after)
         if runs:
             log.warning("closed %d scrape run(s) left running", runs)
         self.resume_interrupted()
         self.heartbeat()
-        log.info(
-            "worker %s ready: max %d concurrent jobs, auto schedule %s",
-            self.instance,
-            self.config.max_concurrent_jobs,
-            "ON" if self.config.auto_schedule else "off",
-        )
+        log.info("worker %s ready: max %d concurrent jobs", self.instance, self.config.max_concurrent_jobs)
 
     def reload_configs(self) -> None:
         self.configs = load_competitor_configs(self.config_dir)
@@ -116,10 +113,14 @@ class Dispatcher:
 
     def tick(self) -> list[int]:
         """One scheduling pass; returns the ids of the jobs started."""
+        ended = []
         for job_id, thread in list(self.threads.items()):
             if not thread.is_alive():
                 thread.join()
                 del self.threads[job_id]
+                ended.append(job_id)
+        if ended:
+            jobs.fail_unclosed_jobs(self.factory, self.instance, ended)
         self.heartbeat()
         stale = jobs.interrupt_orphan_jobs(self.factory, self.instance, stale_after=self.config.stale_job_after)
         if stale:
@@ -129,8 +130,6 @@ class Dispatcher:
             return []
         if self.schema_outdated():
             return []
-        if self.config.auto_schedule is not None:
-            self.schedule_due_jobs(self.config.auto_schedule)
         schedules.run_due_schedules(self.factory, self.configs, matching=self.matching)
         started = jobs.claim_jobs(self.factory, self.instance, self.config.max_concurrent_jobs - len(self.threads))
         for job_id in started:
@@ -173,12 +172,18 @@ class Dispatcher:
 
     def heartbeat(self) -> None:
         now = utcnow()
-        details = {
-            "running_jobs": sorted(self.threads),
-            "auto_schedule": self.config.auto_schedule is not None,
-            "schema_outdated": self.outdated,
-        }
+        details = {"running_jobs": sorted(self.threads), "schema_outdated": self.outdated}
         with transaction(self.factory) as session:
+            if self.threads:  # liveness of the running jobs, whatever they are doing
+                session.execute(
+                    update(WorkerJob)
+                    .where(
+                        WorkerJob.id.in_(list(self.threads)),
+                        WorkerJob.claimed_by == self.instance,
+                        WorkerJob.status.in_(("running", "paused")),
+                    )
+                    .values(heartbeat_at=now)
+                )
             session.execute(
                 insert(ServiceHeartbeat)
                 .values(
@@ -217,47 +222,9 @@ class Dispatcher:
 
     def shutdown(self) -> None:
         self.stop_event.set()
+        deadline = time.monotonic() + self.config.shutdown_grace_seconds  # shared by all jobs
         for job_id, thread in list(self.threads.items()):
-            thread.join(self.config.shutdown_grace_seconds)
+            thread.join(max(0.0, deadline - time.monotonic()))
             if thread.is_alive():
                 log.error("job #%s did not stop within the grace period", job_id)
         log.info("worker stopped")
-
-    # ------------------------------------------------------------------ opt-in schedule
-    def schedule_due_jobs(self, schedule: WorkerConfig) -> list[int]:
-        created = []
-        now = utcnow()
-        for key, config in self.configs.items():
-            if not config.enabled or (schedule.competitors and key not in schedule.competitors):
-                continue
-            with transaction(self.factory) as session:
-                competitor = repo.get_competitor(session, key)
-                if competitor is None or jobs.active_job(session, competitor.id) is not None:
-                    continue
-                last = session.scalar(
-                    select(WorkerJob)
-                    .where(WorkerJob.competitor_id == competitor.id)
-                    .order_by(WorkerJob.created_at.desc())
-                    .limit(1)
-                )
-                if (
-                    last is not None
-                    and last.status in ("cancelled", "failed")
-                    and last.finished_at
-                    and now - last.finished_at < schedule.retry_after_failure
-                ):
-                    continue  # a user stopped it, or it failed: do not restart it at once
-                operation = next_operation(load_history(session, competitor.id), schedule, now)
-                if operation is None:
-                    continue
-                options = {}
-                if operation == "price_refresh" and schedule.price_interval:
-                    options["skip_fresh_hours"] = schedule.price_interval.total_seconds() / 3600 / 2
-                try:
-                    job = jobs.enqueue_job(session, competitor, config, operation, options, requested_by="scheduler")
-                except jobs.JobRequestError as exc:
-                    log.info("scheduler: %s %s not enqueued: %s", key, operation, exc.message)
-                    continue
-                created.append(job.id)
-                log.info("scheduler: enqueued %s for %s (job #%s)", operation, key, job.id)
-        return created

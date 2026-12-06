@@ -12,11 +12,21 @@
           "system"
         ],
         "summary": "Liveness of the API, database and worker",
-        "description": "No authentication. ``worker.online`` is false when the worker process has not sent a\nheartbeat for 60 s: jobs can still be queued but will not start until it is back.",
+        "description": "No authentication. HTTP 503 when the database is unreachable (container healthchecks);\n200 otherwise. ``worker.online`` is false when the worker process has not sent a heartbeat\nfor 60 s: jobs can still be queued but will not start until it is back.",
         "operationId": "health_api_v1_health_get",
         "responses": {
           "200": {
             "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthOut"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "the database is unreachable",
             "content": {
               "application/json": {
                 "schema": {
@@ -16891,11 +16901,6 @@
             },
             "type": "array",
             "title": "Running Jobs"
-          },
-          "auto_schedule": {
-            "type": "boolean",
-            "title": "Auto Schedule",
-            "default": false
           }
         },
         "type": "object",

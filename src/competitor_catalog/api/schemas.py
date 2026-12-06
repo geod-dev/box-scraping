@@ -1155,7 +1155,6 @@ class WorkerServiceStatus(BaseModel):
     started_at: datetime | None = None
     heartbeat_at: datetime | None = None
     running_jobs: list[int] = Field(default_factory=list)
-    auto_schedule: bool = False
 
 
 class HealthOut(BaseModel):
