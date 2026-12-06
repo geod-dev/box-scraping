@@ -12,3 +12,7 @@ docs/
 .ruff_cache/
 frontend/
 shop/
+.github/
+CLAUDE*.md
+*.md
+docker-compose*.yml

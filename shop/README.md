@@ -6,7 +6,8 @@ Created on 2026-12-06 with the official tooling (`ghcr.io/shopware/docker-dev` â
 
 It is fed by the scraper (root of the repository): **operation D** (`catalog-scraper shop-export`,
 or **Send to the shop** in the dashboard) creates and updates the products from the scraped
-Antalis data. See "Operation D" in the root README.
+Antalis data, and **`shop_price_update`** sets the prices computed on the Pricing page. See
+"Operation D" in [docs/scraper.md](../docs/scraper.md).
 
 What Shopware brings out of the box: cart, checkout, customer accounts, order emails, PDF
 invoices / delivery notes / credit notes, categories with filters, search, legal pages
@@ -22,31 +23,31 @@ minimum quantity / quantity step per product, French translations.
 | `.env` | defaults (committed, no production secret); local overrides in `.env.local` (not committed) |
 | `compose.yaml`, `compose.override.yaml`, `Makefile` | **development** stack of the official tooling (code mounted from this folder) |
 | `Dockerfile`, `.dockerignore` | **production** image (official recipe: `shopware-cli project ci` + `ghcr.io/shopware/docker-base` FrankenPHP) |
-| `docker-compose.coolify.yml` | **production** stack for Coolify: MariaDB, `init` (install/update), `web`, `worker`, `scheduler` |
+| `../docker-compose.coolify.yml` | **production**: the shop services (`shop-db`, `shop-init`, `shop`, `shop-worker`, `shop-scheduler`) of the whole project's stack |
 | `.shopware-project.yml` | Deployment Helper hooks (French translations at first install) |
 | `config/packages/shopware.yaml` | admin worker off in production (`SHOPWARE_ADMIN_WORKER=0`: the worker service does it) |
 
 ## Run it locally
 
-**Like production** (recommended on Windows: no bind mount, fast), on <http://localhost:8010>:
+**Like production** (recommended on Windows: no bind mount, fast), on <http://localhost:8010>,
+with the shop services of the production stack, from the **repository root**:
 
 ```bash
-cd shop
-# a local copy without the Coolify-only key, and a port for the web service
-sed '/exclude_from_hc/d' docker-compose.coolify.yml > /tmp/shop-local.yml
+sed '/exclude_from_hc/d' docker-compose.coolify.yml > /tmp/stack.yml   # Coolify-only key
 cat > /tmp/shop-local.env <<'EOF'
-SHOP_URL=http://localhost:8010
+API_KEY=unused-by-the-shop
+SERVICE_URL_SHOP_8000=http://localhost:8010
 SERVICE_PASSWORD_64_APPSECRET=change-me-local-secret-of-at-least-32-characters
 SERVICE_PASSWORD_MARIADB=shopware
 SERVICE_PASSWORD_MARIADBROOT=root
 SERVICE_PASSWORD_SHOPADMIN=shopware
 EOF
-printf 'services:\n  web:\n    ports: ["8010:8000"]\n' > /tmp/shop-ports.yml
+printf 'services:\n  shop:\n    ports: ["8010:8000"]\n' > /tmp/shop-ports.yml
 docker compose -p shoplocal --project-directory . --env-file /tmp/shop-local.env \
-  -f /tmp/shop-local.yml -f /tmp/shop-ports.yml up -d --build
+  -f /tmp/stack.yml -f /tmp/shop-ports.yml up -d --build shop
 ```
 
-The first start installs Shopware (French, EUR) and takes ~2 minutes (`docker logs -f shoplocal-init-1`).
+The first start installs Shopware (French, EUR) and takes ~2 minutes (`docker logs -f shoplocal-shop-init-1`).
 Admin: <http://localhost:8010/admin>, `admin` / `shopware`.
 
 **Development stack** (to change templates, themes, plugins; slow on Windows because the code is
@@ -64,22 +65,25 @@ emails in Mailpit (port shown by `docker compose ps`), database in Adminer (<htt
 
 ## Connect the scraper
 
-1. Shop admin > Settings > System > **Integrations** > Add integration, role *Administrator*:
-   copy the access key id and the secret.
-2. Scraper environment (`.env` locally, Coolify for the worker and the API): `SHOPWARE_URL` (the
-   shop URL), `SHOPWARE_CLIENT_ID` (access key id), `SHOPWARE_CLIENT_SECRET` (secret).
-3. `uv run catalog-scraper shop-setup` (French VAT, French storefront texts, custom fields, cart
-   quantity limit), then `uv run catalog-scraper shop-export 503623`.
+In production nothing is to do: the scraper reaches the shop on the internal network with the
+administrator login (see [deployment](../docs/deployment.md)). Elsewhere, set in the scraper
+environment (`.env` locally) `SHOPWARE_URL` (the shop URL) and either:
 
-## Deploy on Coolify
+* an **integration** (preferred, can be revoked alone): shop admin > Settings > System >
+  Integrations > Add integration, role *Administrator*; `SHOPWARE_CLIENT_ID` (access key id) and
+  `SHOPWARE_CLIENT_SECRET` (secret);
+* or the administrator login: `SHOPWARE_ADMIN_USER`, `SHOPWARE_ADMIN_PASSWORD`.
 
-New resource > Docker Compose, this repository, base directory `/shop`, compose file
-`docker-compose.coolify.yml`. Give the `web` service its domain (port 8000) and set `SHOP_URL` to
-that `https://` URL; Coolify generates the `SERVICE_PASSWORD_*` values (admin login:
-`admin` / `SERVICE_PASSWORD_SHOPADMIN`). `APP_SECRET` signs the API logins: never change it once
-the shop runs. Set `MAILER_DSN` (SMTP of your mail provider) for the shop to send emails.
-Media (`public/media`, thumbnails, theme, sitemap, `files`) live in volumes: back them up with
-the database.
+Then `uv run catalog-scraper shop-export 503623` (it first prepares the shop: French VAT, French
+storefront texts, custom fields, cart quantity limit; `shop-setup` does only that).
+
+## Deploy
+
+Part of the project's single Coolify resource: [docs/deployment.md](../docs/deployment.md). The
+shop gets its own domain (service `shop`, port 8000). `APP_SECRET` signs the API logins: never
+change it once the shop runs. Set `MAILER_DSN` (SMTP of your mail provider) for the shop to send
+emails. Media (`public/media`, thumbnails, theme, sitemap, `files`) live in volumes: back them up
+with the database.
 
 ## Before opening the shop (admin, no code)
 

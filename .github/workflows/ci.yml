@@ -1,0 +1,112 @@
+# Checks of the monorepo: the scraper (Python, root), the console (frontend/) and the shop image
+# (shop/). Each job runs only when its part changed (or on a manual run).
+name: CI
+
+on:
+  push:
+    branches: [main, monorepo]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      scraper: ${{ steps.filter.outputs.scraper }}
+      console: ${{ steps.filter.outputs.console }}
+      shop: ${{ steps.filter.outputs.shop }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            scraper:
+              - 'src/**'
+              - 'tests/**'
+              - 'config/**'
+              - 'migrations/**'
+              - 'pyproject.toml'
+              - 'uv.lock'
+              - 'Dockerfile'
+              - '.github/workflows/ci.yml'
+            console:
+              - 'frontend/**'
+              - '.github/workflows/ci.yml'
+            shop:
+              - 'shop/**'
+              - '.github/workflows/ci.yml'
+
+  scraper:
+    needs: changes
+    if: needs.changes.outputs.scraper == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: scraper
+          POSTGRES_PASSWORD: scraper
+          POSTGRES_DB: competitor_catalog_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U scraper -d competitor_catalog_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql+psycopg://scraper:scraper@localhost:5432/competitor_catalog_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Lint
+        run: |
+          uv run ruff check src tests
+          uv run ruff format --check src tests
+      - name: Tests
+        run: uv run pytest -q
+      - name: OpenAPI document up to date
+        run: |
+          uv run catalog-scraper export-openapi
+          git diff --exit-code -- docs/api/openapi.json
+          cmp docs/api/openapi.json frontend/docs/openapi.json
+      - name: Docker image builds
+        run: docker build -t competitor-catalog .
+
+  console:
+    needs: changes
+    if: needs.changes.outputs.console == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npx tsc --noEmit
+      - run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+
+  shop:
+    needs: changes
+    if: needs.changes.outputs.shop == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Docker image builds
+        run: docker build -t shop shop
