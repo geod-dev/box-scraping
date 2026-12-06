@@ -1,4 +1,4 @@
-# Packdiscount France. See README.md "Adding a competitor" for the meaning of each key.
+# Packdiscount France. See docs/scraper.md "Adding a competitor" for the meaning of each key.
 # Source: the Intershop REST API behind www.packdiscount.com (JSON, public, see
 # docs/packdiscount-observations.md). The adapter hard-codes the API paths.
 key: packdiscount_fr

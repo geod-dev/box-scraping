@@ -1,4 +1,4 @@
-# Antalis France e-shop. See README.md "Adding a competitor" for the meaning of each key.
+# Antalis France e-shop. See docs/scraper.md "Adding a competitor" for the meaning of each key.
 key: antalis_fr
 name: Antalis France
 base_url: https://www.antalis.fr

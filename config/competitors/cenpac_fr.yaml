@@ -1,4 +1,4 @@
-# Cenpac France. See README.md "Adding a competitor" and docs/cenpac-observations.md.
+# Cenpac France. See docs/scraper.md "Adding a competitor" and docs/cenpac-observations.md.
 # Navigation: the Intershop REST API behind www.cenpac.fr (JSON). Products: the public
 # variant web page https://www.cenpac.fr/-/-/p<sku> (plain HTML, 1 credit), the only single
 # URL that gives a variant's labelled attributes, every price tier, the sales unit and the

@@ -1,5 +1,5 @@
 # Product matching: every product of the other competitors is associated with the product of
-# the reference catalog (Antalis) that corresponds to it best. See README.md "Product matching".
+# the reference catalog (Antalis) that corresponds to it best. See docs/scraper.md "Product matching".
 #
 # Every value here is a starting point meant to be tuned after evaluation. Changing this file
 # changes the config hash: the next incremental matching run recomputes the engine results

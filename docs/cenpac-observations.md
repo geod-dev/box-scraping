@@ -193,8 +193,7 @@ Legend: **[confirmed]** seen in the responses; **[assumption]** inferred, not pr
 * Not done: a full catalog run (deliberately not run in development). Planned for the review
   phase: a live smoke test of about 40 credits (one leaf category with 6 families, two family
   URLs of which one is out of scope, a price refresh of 2 variants).
-* Adding `cenpac_fr` to `WORKER_COMPETITORS` in Coolify enables automatic scheduling. It is not
-  in the default list, so nothing runs by itself.
+* Nothing runs by itself: recurring jobs are set on the Planning page.
 
 ## 11. Known gaps
 

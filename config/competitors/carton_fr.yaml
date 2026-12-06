@@ -1,4 +1,4 @@
-# carton.fr. See README.md "Adding a competitor" and docs/carton-observations.md.
+# carton.fr. See docs/scraper.md "Adding a competitor" and docs/carton-observations.md.
 # ASP.NET MVC site, server-rendered, plain Scrape.do request works (1 credit). Catalog source: the
 # /plan-du-site page (all 40 families + 74 product pages); each family page gives the category row;
 # each product page holds ~4 variants (one DB product per variant row).

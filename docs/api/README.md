@@ -93,9 +93,9 @@ one **task**:
 Rules enforced by the server (also by the database):
 
 * **never two jobs on the same competitor**, whatever their tasks (409 `worker_busy`);
-* **nothing runs by default**: jobs only start when requested (`POST .../worker/start`).
-  (The server can optionally enable an automatic schedule, `AUTO_SCHEDULE`; such jobs have
-  `requested_by: "scheduler"`.)
+* **nothing runs by default**: jobs only start when requested (`POST .../worker/start`), or
+  from a recurring schedule (`/api/v1/schedules`, Planning page); such jobs have
+  `requested_by: "schedule:<id>"` and `schedule_id`.
 * different competitors can run at the same time.
 
 The job lifecycle (`job.status`):

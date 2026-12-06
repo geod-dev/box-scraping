@@ -286,9 +286,8 @@ Legend: **[confirmed]** seen in the saved pages; **[assumption]** inferred, not 
 * **Price comparison** (**[open]**): the price position uses the lowest-quantity tier. For carton.fr
   that tier starts at the pack size (10 to 480 pieces), while Antalis's starts at its own minimum.
   No engine change is planned for this.
-* **Automatic schedule** (**[open]**): `WORKER_COMPETITORS` (default `antalis_fr`, set in Coolify)
-  does not include `carton_fr` by design, so nothing runs by itself. The recommended step is a first
-  manual sync, then a review of the matching, then adding it to the list.
+* **Automatic schedule** (**[open]**): nothing runs by itself. The recommended step is a first
+  manual sync, then a review of the matching, then a recurring job on the Planning page.
 * **One unusable variant row** (no usable price tier, `PageParseError` in `prices.py`) is skipped by
   `parse_products` and `parse_price_pages`: its siblings are stored, and each carries the warning
   `variant skipped, unusable row (...)`. The page fails (`PageParseError`) only when no variant is
