@@ -5,7 +5,9 @@ scraper reads. Its "Stock and Price Enquiry" web service returns them for many p
 call. The `api_price_refresh` task (operation C) stores them in `api_price_observations`,
 **next to** the scraped prices (`scrape_observations`), which stay untouched.
 
-Source: `AntalisStockAndPriceEnquiry - V1.5.doc` (shared info: `AntalisOrderRequest - V2.5.doc`).
+Source: `AntalisStockAndPriceEnquiry` V1.4 (French) and V1.5 (same content, plus the production WSDL); the
+authentication is described in `AntalisOrderRequest - V2.5.doc`. The Antalink profile works on
+preprod and prod.
 
 ## Protocol
 
@@ -19,9 +21,15 @@ Source: `AntalisStockAndPriceEnquiry - V1.5.doc` (shared info: `AntalisOrderRequ
 | Rate limit | none (confirmed by the account owner) |
 
 Request header (`InputParameters`): `enquiryType=S+P`, `userCode` (= Basic user),
-`customerID` (the number inside the user name), `AntalisDeliveryAddressID` (empty),
-`orderType=N`, then `detailRow`: an array of `InputDetailRow` (`lineNr` 1..999,
-`productID` = Antalis product number = e-shop SKU, `orderUnit`, `quantity`).
+`customerID` (the number inside the user name), `AntalisDeliveryAddressID` (optional: "often the
+same number as the customer number" for a single delivery address; `ANTALIS_API_DELIVERY_ADDRESS_ID`,
+empty by default), `orderType=N`, then `detailRow`: an array of `InputDetailRow` (`lineNr` 1..999,
+`productID` = Antalis product number = e-shop SKU, `orderUnit`, `quantity`, `deliveryDate`).
+
+`deliveryDate` is optional, but `available` (Y/N/P) and the availability lines are given **for the
+requested delivery date**: the task sends the next working day (`options.api_pricing.delivery_days`,
+`null` = no date). Availability lines are only sent for `Y` and `P`; `availableQty` is the
+additional quantity of each line, not a running total.
 
 Answer (`OutputParameters`): `currency`, header `errorID`, and per line `unitPrice` for
 `priceQty` `priceUnit` (e.g. 92.35 per 1000 `ZSH`), `materialPrice` (line total excl. VAT),
@@ -33,7 +41,8 @@ Error codes: `0000` none, `0001` error, `0004` unknown product, `0005` unknown o
 `0090` back-end down.
 
 Units: `ZSH` sheets, `ST` pieces, `ZRM` reams, `PAL` pallets, `ROL` rolls, `ZBL` bundles,
-`KAR` cartons; the e-shop also uses `ZBX` (boxes). An empty unit = the product's sales unit.
+`KAR` cartons (the table "can be expanded" on request); the e-shop also uses `ZBX` (boxes) and `PAK`.
+`orderUnit` is mandatory in the doc: an empty unit is our fallback, not a documented behavior.
 
 ## How the task asks
 
@@ -60,13 +69,24 @@ Without the credentials the task is listed as unavailable (`api_pricing_not_conf
 
 ```bash
 uv run catalog-scraper antalis-api-check 402704 400875 --raw     # one enquiry, nothing stored
-uv run catalog-scraper antalis-api-check 385709 --unit ZSH --quantity 2500
+uv run catalog-scraper antalis-api-check 385709:ZSH:2500 402704:ZBX:1 --delivery-date none
+uv run catalog-scraper antalis-api-check --diagnose 402704:ZBX:1 400875:ROL:10 402705:ST:1 547905:ST:1
 uv run catalog-scraper api-price-refresh --product 402704         # stores the answers
 ```
 
-**Open point (2026-11-24):** `etrade.antalis-commerce.com` did not answer from the development
-workstation (TCP connection timeout on ports 1000, 1001 and 443), most likely an IP allow-list
-on the Antalis side. The client follows the WSDL of the documentation; the parser matches
-elements by local name and resolves SOAP multi-references, but it has not yet been run against
-a real answer. Run `antalis-api-check` from the server first, and ask Antalis to allow its IP
-if it times out too.
+`--diagnose` asks the same lines five ways (as the task does, without delivery date, with the
+customer number as delivery address, with an empty unit, with `ST`) and prints a summary of what
+each variant priced. In production: Coolify > the `worker` service > Terminal, then
+`catalog-scraper antalis-api-check --diagnose ...` (the image's entrypoint is the CLI).
+
+**Network:** Antalis has no IP allow-list, but it listens on ports 1000/1001 only, and the
+development office network blocks outbound ports other than 80/443 (checked against
+portquiz.net, 2026-12-07): run the checks from the server.
+
+**Open point (2026-12-07):** the only production run (job 16, 2026-11-24, 1474 products) priced
+nothing: ~1,416 error-free lines came back at unit price 0 (`priceQty` 0, no currency,
+`priceValidTill` = the time of the request), the rest were refused (`0013` illegal quantity,
+`0016` not available, `0004` unknown product), and no line carried an availability. That run sent
+no `deliveryDate` and an empty delivery address. Run `--diagnose` from the server to see which
+variant prices; if none does, the account has no price conditions for this service on the
+Antalis side.

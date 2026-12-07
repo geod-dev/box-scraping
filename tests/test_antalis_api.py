@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 
 import httpx
@@ -16,6 +17,7 @@ from competitor_catalog.antalis_api import (
     EnquiryLine,
     build_envelope,
     customer_id_from_user,
+    next_delivery_date,
     parse_response,
 )
 from tests.conftest import FIXTURES
@@ -56,6 +58,41 @@ def test_envelope_has_header_and_one_row_per_line():
     assert [r.findtext("quantity") for r in rows] == ["1", "5"]
     assert [r.findtext("lineNr") for r in rows] == ["1", "2"]
     assert b"stns1:InputDetailRow[2]" in body
+    assert texts["AntalisDeliveryAddressID"] is None  # optional: sent empty
+    assert [r.findtext("deliveryDate") for r in rows] == [None, None]
+
+
+def test_envelope_delivery_date_and_address():
+    creds = AntalisApiCredentials("FR_123456_test", "secret", "123456", delivery_address_id="654321")
+    body = build_envelope(creds, [EnquiryLine("402704", "ZBX")], delivery_date=date(2026, 12, 8))
+    root = etree.fromstring(body)
+    texts = {etree.QName(e).localname: e.text for e in root.iter() if isinstance(e.tag, str)}
+    assert texts["AntalisDeliveryAddressID"] == "654321"
+    assert texts["deliveryDate"] == "2026-12-08T00:00:00"
+
+
+def test_next_delivery_date_skips_weekends():
+    friday, saturday = date(2026, 12, 4), date(2026, 12, 5)
+    assert next_delivery_date(1, today=date(2026, 12, 7)) == date(2026, 12, 8)  # Monday -> Tuesday
+    assert next_delivery_date(1, today=friday) == date(2026, 12, 7)  # -> Monday
+    assert next_delivery_date(1, today=saturday) == date(2026, 12, 7)  # -> Monday
+    assert next_delivery_date(0, today=saturday) == date(2026, 12, 7)
+    assert next_delivery_date(0, today=friday) == friday
+
+
+def test_client_sends_the_next_working_day():
+    seen = []
+
+    def handler(request):
+        seen.append(request.content)
+        return httpx.Response(200, content=OK)
+
+    client = AntalisPriceClient(CREDS, transport=httpx.MockTransport(handler), delivery_days=1)
+    client.enquire([EnquiryLine("1")])
+    assert f"{next_delivery_date(1).isoformat()}T00:00:00".encode() in seen[0]
+    client = AntalisPriceClient(CREDS, transport=httpx.MockTransport(handler), delivery_days=None)
+    client.enquire([EnquiryLine("1")])
+    assert b"deliveryDate" not in seen[1]
 
 
 def test_envelope_limits():

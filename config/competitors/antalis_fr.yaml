@@ -45,6 +45,7 @@ options:
     request_interval_seconds: 0  # no rate limit on this API
     timeout_seconds: 120
     max_attempts: 3
+    delivery_days: 1             # requested delivery date: next working day (availability is given for it)
   # Export of scraped products to the shop (Shopware, shop/ of the repository): task shop_export.
   # The shop and its credentials come from SHOPWARE_URL / SHOPWARE_CLIENT_ID / SHOPWARE_CLIENT_SECRET.
   shop_export:

@@ -75,6 +75,9 @@ class ApiPricingConfig:
     request_interval_seconds: float = 0.0  # minimum time between two enquiries (the API has no rate limit)
     timeout_seconds: float = 120.0
     max_attempts: int = 3
+    # Requested delivery date, in working days from today (the availability is given for that
+    # date); null = no date sent.
+    delivery_days: int | None = 1
 
     @classmethod
     def from_options(cls, options: dict[str, Any] | None) -> ApiPricingConfig:
@@ -412,7 +415,12 @@ def make_client(config: ApiPricingConfig) -> AntalisPriceClient:
     creds = credentials(config)
     if creds is None:
         raise ApiPricingError("api_pricing_not_configured", REFUSALS["api_pricing_not_configured"])
-    return AntalisPriceClient(creds, timeout_seconds=config.timeout_seconds, max_attempts=config.max_attempts)
+    return AntalisPriceClient(
+        creds,
+        timeout_seconds=config.timeout_seconds,
+        max_attempts=config.max_attempts,
+        delivery_days=config.delivery_days,
+    )
 
 
 def latest_api_prices(session: Session, product_ids: Sequence[int]) -> dict[int, ApiPriceObservation]:

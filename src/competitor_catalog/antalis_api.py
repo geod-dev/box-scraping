@@ -5,15 +5,17 @@ scraper reads. This web service returns, for many products in one call, the pric
 customer account (``unitPrice`` per ``priceQty`` ``priceUnit``), the discount applied to the
 list price and the stock availability.
 
-Protocol (doc "AntalisStockAndPriceEnquiry V1.5", see docs/antalis-api.md): SOAP 1.1,
+Protocol (doc "AntalisStockAndPriceEnquiry V1.4/V1.5", see docs/antalis-api.md): SOAP 1.1,
 RPC/encoded, operation ``stockPriceCheck``, HTTPS with Basic authentication (user
 ``FR_<customer number>_<user code>`` and the Antalink password). One request holds one header
 (``InputParameters``) and N detail rows (``InputDetailRow``: line number, Antalis product
-number, order unit, quantity); the response repeats each row with its price, availability and
-a per-line ``errorID`` (``0000`` = no error).
+number, order unit, quantity, requested delivery date); the response repeats each row with its
+price, the availability on the requested delivery date and a per-line ``errorID`` (``0000`` = no
+error).
 
 Credentials are read from the environment only (``ANTALIS_API_USER``, ``ANTALIS_API_PASSWORD``,
-optional ``ANTALIS_API_CUSTOMER_ID`` and ``ANTALIS_API_URL``) and never logged.
+optional ``ANTALIS_API_CUSTOMER_ID``, ``ANTALIS_API_DELIVERY_ADDRESS_ID`` and ``ANTALIS_API_URL``)
+and never logged.
 """
 
 from __future__ import annotations
@@ -24,7 +26,7 @@ import re
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from xml.sax.saxutils import escape
@@ -95,6 +97,9 @@ class AntalisApiCredentials:
     password: str
     customer_id: str
     url: str = PROD_URL
+    # Antalis id of the delivery point (doc: optional, often the customer number for a customer
+    # with a single address). Empty = not sent.
+    delivery_address_id: str = ""
 
     @classmethod
     def from_env(cls, default_url: str | None = None) -> AntalisApiCredentials | None:
@@ -109,10 +114,14 @@ class AntalisApiCredentials:
                 "ANTALIS_API_CUSTOMER_ID is not set and cannot be read from ANTALIS_API_USER (CC_<customer>_<user>)"
             )
         url = (os.environ.get("ANTALIS_API_URL") or "").strip() or default_url or PROD_URL
-        return cls(user=user, password=password, customer_id=customer, url=url)
+        address = (os.environ.get("ANTALIS_API_DELIVERY_ADDRESS_ID") or "").strip()
+        return cls(user=user, password=password, customer_id=customer, url=url, delivery_address_id=address)
 
     def __repr__(self) -> str:  # never print the password
-        return f"AntalisApiCredentials(user={self.user!r}, customer_id={self.customer_id!r}, url={self.url!r})"
+        return (
+            f"AntalisApiCredentials(user={self.user!r}, customer_id={self.customer_id!r}, url={self.url!r}, "
+            f"delivery_address_id={self.delivery_address_id!r})"
+        )
 
 
 def customer_id_from_user(user: str) -> str | None:
@@ -206,8 +215,23 @@ class EnquiryResult:
 # --------------------------------------------------------------------------- request
 
 
-def build_envelope(credentials: AntalisApiCredentials, lines: Sequence[EnquiryLine]) -> bytes:
-    """SOAP 1.1 RPC/encoded request of the WSDL (operation ``stockPriceCheck``)."""
+def next_delivery_date(days: int = 1, today: date | None = None) -> date:
+    """The requested delivery date: ``days`` working days after today (Saturday and Sunday are
+    skipped). The API answers the availability (Y/N/P) for that date."""
+    day = today or date.today()
+    remaining = max(0, int(days))
+    while remaining > 0 or day.weekday() >= 5:
+        day += timedelta(days=1)
+        if day.weekday() < 5:
+            remaining -= 1
+    return day
+
+
+def build_envelope(
+    credentials: AntalisApiCredentials, lines: Sequence[EnquiryLine], *, delivery_date: date | None = None
+) -> bytes:
+    """SOAP 1.1 RPC/encoded request of the WSDL (operation ``stockPriceCheck``). ``delivery_date``
+    (optional in the doc) is sent on every line: the availability is given for that date."""
     if not lines:
         raise ValueError("an enquiry needs at least one line")
     if len(lines) > MAX_LINES_PER_REQUEST:
@@ -222,6 +246,7 @@ def build_envelope(credentials: AntalisApiCredentials, lines: Sequence[EnquiryLi
         + el("productID", line.product_id)
         + el("orderUnit", line.order_unit or "")
         + el("quantity", _plain(line.quantity), "float")
+        + (el("deliveryDate", f"{delivery_date.isoformat()}T00:00:00", "dateTime") if delivery_date else "")
         + "</item>"
         for i, line in enumerate(lines, start=1)
     )
@@ -237,7 +262,7 @@ def build_envelope(credentials: AntalisApiCredentials, lines: Sequence[EnquiryLi
         + el("enquiryType", "S+P")
         + el("userCode", credentials.user)
         + el("customerID", credentials.customer_id)
-        + el("AntalisDeliveryAddressID", "")
+        + el("AntalisDeliveryAddressID", credentials.delivery_address_id)
         + el("orderType", "N")
         + f'<detailRow xsi:type="soapenc:Array" soapenc:arrayType="stns1:InputDetailRow[{len(lines)}]">'
         + rows
@@ -430,9 +455,11 @@ class AntalisPriceClient:
         connect_timeout_seconds: float = 15.0,
         max_attempts: int = 3,
         retry_pause_seconds: float = 5.0,
+        delivery_days: int | None = 1,
         transport: httpx.BaseTransport | None = None,
     ):
         self.credentials = credentials
+        self.delivery_days = delivery_days  # None: no delivery date sent
         self.max_attempts = max(1, max_attempts)
         self.retry_pause_seconds = retry_pause_seconds
         self.requests = 0
@@ -447,7 +474,8 @@ class AntalisPriceClient:
         self._client.close()
 
     def enquire(self, lines: Sequence[EnquiryLine]) -> EnquiryResult:
-        body = build_envelope(self.credentials, lines)
+        delivery = next_delivery_date(self.delivery_days) if self.delivery_days is not None else None
+        body = build_envelope(self.credentials, lines, delivery_date=delivery)
         last: AntalisApiError | None = None
         for attempt in range(1, self.max_attempts + 1):
             try:

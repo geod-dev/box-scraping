@@ -58,11 +58,25 @@ def _parser() -> argparse.ArgumentParser:
     s = sub.add_parser(
         "antalis-api-check", help="ask the Antalis pricing API the price of a few products (nothing stored)"
     )
-    s.add_argument("reference", nargs="+", help="Antalis product number (e-shop SKU), e.g. 402704")
-    s.add_argument("--unit", default="", help="order unit sent for every line (default: empty = sales unit)")
-    s.add_argument("--quantity", type=Decimal, default=Decimal(1))
+    s.add_argument(
+        "reference",
+        nargs="+",
+        help="Antalis product number (e-shop SKU), optionally with its unit and quantity: 402704 or 402704:ZBX:1",
+    )
+    s.add_argument("--unit", default="", help="order unit of the lines without one (default: empty)")
+    s.add_argument("--quantity", type=Decimal, default=Decimal(1), help="quantity of the lines without one")
     s.add_argument("--url", help="endpoint (default: ANTALIS_API_URL, else options.api_pricing.url of antalis_fr)")
-    s.add_argument("--raw", action="store_true", help="also print the raw SOAP answer")
+    s.add_argument(
+        "--delivery-date",
+        help="requested delivery date YYYY-MM-DD, or 'none' (default: options.api_pricing.delivery_days)",
+    )
+    s.add_argument("--address", help="AntalisDeliveryAddressID (default: ANTALIS_API_DELIVERY_ADDRESS_ID, else empty)")
+    s.add_argument(
+        "--diagnose",
+        action="store_true",
+        help="ask the same lines several ways (date, delivery address, unit) and compare the answers",
+    )
+    s.add_argument("--raw", action="store_true", help="also print the raw SOAP request and answer")
     s.set_defaults(func=cmd_antalis_api_check)
 
     s = sub.add_parser("api-price-refresh", help="OPERATION C: store the customer prices of the pricing API")
@@ -241,47 +255,113 @@ def cmd_scrapedo_check(args: argparse.Namespace, settings: Any) -> int:
 
 
 def cmd_antalis_api_check(args: argparse.Namespace, settings: Any) -> int:
+    import dataclasses
+    from datetime import date
+
     import httpx
 
-    from competitor_catalog.antalis_api import AntalisApiCredentials, EnquiryLine, build_envelope, parse_response
+    from competitor_catalog.antalis_api import (
+        AntalisApiCredentials,
+        EnquiryLine,
+        build_envelope,
+        next_delivery_date,
+        parse_response,
+    )
     from competitor_catalog.services.api_price_refresh import pricing_config
 
     config = load_competitor_config(settings.competitor_config_dir, "antalis_fr")
-    creds = AntalisApiCredentials.from_env(default_url=args.url or pricing_config(config).url)
+    pricing = pricing_config(config)
+    creds = AntalisApiCredentials.from_env(default_url=args.url or pricing.url)
     if creds is None:
         print("ANTALIS_API_USER / ANTALIS_API_PASSWORD are not set (see .env.example)")
         return 1
     if args.url:
-        creds = AntalisApiCredentials(creds.user, creds.password, creds.customer_id, args.url)
+        creds = dataclasses.replace(creds, url=args.url)
+    if args.address is not None:
+        creds = dataclasses.replace(creds, delivery_address_id=args.address.strip())
+    if args.delivery_date and args.delivery_date.lower() == "none":
+        delivery: date | None = None
+    elif args.delivery_date:
+        delivery = date.fromisoformat(args.delivery_date)
+    else:
+        delivery = next_delivery_date(pricing.delivery_days) if pricing.delivery_days is not None else None
+
+    lines = []
+    for ref in args.reference:
+        product, _, rest = ref.partition(":")
+        unit, _, quantity = rest.partition(":")
+        lines.append(EnquiryLine(product.strip(), (unit or args.unit).strip(), Decimal(quantity or args.quantity)))
     print(f"user {creds.user}, customer {creds.customer_id}, endpoint {creds.url}")
-    lines = [EnquiryLine(ref, args.unit, args.quantity) for ref in args.reference]
-    try:
-        response = httpx.post(
-            creds.url,
-            content=build_envelope(creds, lines),
-            auth=(creds.user, creds.password),
-            headers={"Content-Type": "text/xml; charset=utf-8", "SOAPAction": '""'},
-            timeout=httpx.Timeout(120, connect=15),
-        )
-    except httpx.HTTPError as exc:
-        print(f"no answer: {type(exc).__name__}: {exc or 'no detail'}")
-        if isinstance(exc, httpx.ConnectTimeout):
-            print("the host does not accept the connection: Antalis probably only allows known IP addresses")
-        return 2
-    print(f"HTTP {response.status_code}")
-    if args.raw or response.status_code >= 400:
-        print(response.text)
-    if response.status_code >= 400 and b"Fault" not in response.content:
-        return 2
-    result = parse_response(response.content)
-    print(f"currency {result.currency}, header error {result.error_id}")
-    for line in result.lines:
-        price = f"{_n(line.unit_price)} / {_n(line.price_qty)} {line.price_unit}" if line.ok else "-"
-        print(
-            f"  {line.line_nr:>3} {line.product_id:<10} unit={line.order_unit or '':<4} qty={_n(line.quantity):<6} "
-            f"price={price:<22} discount={_n(line.discount)}% available={line.available} "
-            f"error={line.error_id}{' (' + line.error_label + ')' if line.error_label else ''}"
-        )
+
+    def ask(label: str, the_creds, the_lines, the_date) -> list | None:
+        body = build_envelope(the_creds, the_lines, delivery_date=the_date)
+        print(f"\n== {label}: address={the_creds.delivery_address_id or '-'} delivery_date={the_date or '-'}")
+        if args.raw:
+            print(body.decode())
+        response = None
+        for _attempt in range(3):  # the first connection of a process is sometimes dropped
+            try:
+                response = httpx.post(
+                    the_creds.url,
+                    content=body,
+                    auth=(the_creds.user, the_creds.password),
+                    headers={"Content-Type": "text/xml; charset=utf-8", "SOAPAction": '""'},
+                    timeout=httpx.Timeout(120, connect=10),
+                )
+                break
+            except httpx.HTTPError as exc:
+                error = exc
+        if response is None:
+            print(f"no answer: {type(error).__name__}: {error or 'no detail'}")
+            if isinstance(error, httpx.ConnectTimeout):
+                print(
+                    "the connection is not accepted: Antalis listens on ports 1000/1001, which many office"
+                    " networks block; run this from the server"
+                )
+            return None
+        print(f"HTTP {response.status_code}")
+        if args.raw or response.status_code >= 400:
+            print(response.text)
+        if response.status_code >= 400 and b"Fault" not in response.content:
+            return None
+        result = parse_response(response.content)
+        print(f"currency {result.currency}, header error {result.error_id}, header {result.raw_header}")
+        for line in result.lines:
+            price = f"{_n(line.unit_price)} / {_n(line.price_qty)} {line.price_unit}" if line.ok else "-"
+            print(
+                f"  {line.line_nr:>3} {line.product_id:<10} unit={line.order_unit or '':<4} qty={_n(line.quantity):<6} "
+                f"price={price:<22} discount={_n(line.discount)}% available={line.available} "
+                f"availability={line.availability or '-'} "
+                f"error={line.error_id}{' (' + line.error_label + ')' if line.error_label else ''}"
+            )
+            if not line.ok:
+                print(f"      raw: {line.raw}")
+        return result.lines
+
+    if not args.diagnose:
+        return 0 if ask("enquiry", creds, lines, delivery) is not None else 2
+
+    tomorrow = next_delivery_date(1)
+    with_customer = dataclasses.replace(creds, delivery_address_id=creds.customer_id)
+    variants = [
+        ("as the task asks", creds, lines, delivery),
+        ("no delivery date", creds, lines, None),
+        ("delivery address = customer number", with_customer, lines, delivery or tomorrow),
+        ("empty unit, quantity 1", creds, [EnquiryLine(x.product_id, "", Decimal(1)) for x in lines], delivery),
+        ("unit ST, quantity 1", creds, [EnquiryLine(x.product_id, "ST", Decimal(1)) for x in lines], delivery),
+    ]
+    summary = []
+    for label, the_creds, the_lines, the_date in variants:
+        answered = ask(label, the_creds, the_lines, the_date)
+        if answered is None:
+            summary.append((label, "no answer"))
+            continue
+        priced = sum(1 for x in answered if x.ok)
+        with_stock = sum(1 for x in answered if x.available)
+        summary.append((label, f"{priced}/{len(the_lines)} priced, {with_stock} with availability"))
+    print("\n== summary")
+    for label, outcome in summary:
+        print(f"  {label:<38} {outcome}")
     return 0
 
 

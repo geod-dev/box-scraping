@@ -66,7 +66,7 @@ uv run catalog-scraper price-refresh --competitor antalis_fr
 |---|---|---|
 | `SCRAPEDO_API_KEY` | yes (network commands) | Scrape.do token. Read from the environment only, never logged (see §6). |
 | `VOYAGE_API_KEY` | matching | Voyage AI key (embeddings). Without it matching is disabled (`matching_not_configured`). Never logged. |
-| `ANTALIS_API_USER`, `ANTALIS_API_PASSWORD` | API prices | Antalis pricing API (task `api_price_refresh`, see `docs/antalis-api.md`); without them the task is unavailable. Password never logged. `ANTALIS_API_CUSTOMER_ID` / `ANTALIS_API_URL` optional |
+| `ANTALIS_API_USER`, `ANTALIS_API_PASSWORD` | API prices | Antalis pricing API (task `api_price_refresh`, see `docs/antalis-api.md`); without them the task is unavailable. Password never logged. `ANTALIS_API_CUSTOMER_ID` / `ANTALIS_API_DELIVERY_ADDRESS_ID` / `ANTALIS_API_URL` optional |
 | `TYPESAFE_API_KEY` | Jev review | TypeSafe key for the automatic review of matches by Jev (task `ai_review`); without it the task is unavailable. Never logged. `TYPESAFE_MODEL` defaults to `jev-latest` |
 | `MATCHING_CONFIG` | no | defaults to `config/matching.yaml` (weights, thresholds, taxonomy, Voyage rate limits) |
 | `DATABASE_URL` | yes | SQLAlchemy URL, e.g. `postgresql+psycopg://scraper:scraper@localhost:5433/competitor_catalog` |
