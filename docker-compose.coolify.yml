@@ -201,7 +201,6 @@ services:
     entrypoint: ["sh", "bin/deploy-init.sh"]
     environment:
       <<: *shop-env
-      INIT_LOG_TOKEN: ${INIT_LOG_TOKEN:-}  # optional: also write the run's log (see shop/bin/deploy-init.sh)
       # First installation only (ignored afterwards).
       INSTALL_LOCALE: fr-FR
       INSTALL_CURRENCY: EUR
@@ -214,18 +213,6 @@ services:
       shop-init-perm:
         condition: service_completed_successfully
     restart: "no"
-    exclude_from_hc: true
-
-  # Temporary (first deployment): serves the shop-init logs written under the media volume
-  # (public/media/_deploy/<INIT_LOG_TOKEN>.log), which Coolify does not show for one-shot services.
-  shop-init-log:
-    image: busybox:1.37
-    command: ["httpd", "-f", "-p", "8080", "-h", "/media/_deploy"]
-    environment:
-      SERVICE_URL_SHOPLOG_8080: ${SERVICE_URL_SHOPLOG_8080}
-    volumes:
-      - shop-media:/media:ro
-    restart: unless-stopped
     exclude_from_hc: true
 
   shop:

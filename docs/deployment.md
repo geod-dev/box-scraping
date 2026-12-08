@@ -107,11 +107,18 @@ Everything that cannot be rebuilt lives in volumes: `pgdata` (scraper database),
 
 The console's overview page shows the worker, the running jobs and the recurring jobs.
 
-## Moving from the separate deployments
+## Coolify notes
 
-Until December 2026 the scraper, the console and the shop were three Coolify resources. The scraper
-resource already uses `docker-compose.coolify.yml` with the same service and volume names (`db`,
-`api`, `worker`, `pgdata`): redeploying it after the merge keeps its database and adds the console
-and the shop. Then give the new `console` and `shop` services their domains, check them, and delete
-the old console resource. A shop installed by the old shop resource is not carried over (its volumes
-had other names): export what you need from it first, or start from the new, empty shop.
+* `SERVICE_URL_<NAME>_<PORT>` routes the domain to that container port, and its value keeps the
+  port (`https://shop-...:8000`): the public URL is `SERVICE_URL_<NAME>` (used for `APP_URL`).
+* Coolify generates the console and shop domains in `http://` on the first deployment of the
+  file: switch them to `https://` (resource > the service > Domains) and redeploy.
+* Coolify shows the logs of a one-shot service (`shop-init`) only in its UI (resource > the
+  service > Logs), not in the deployment log nor through its API.
+
+## History
+
+On 2026-12-08 the scraper resource (`box-scraping`, which already used this file with the same
+`db`, `api`, `worker` and `pgdata` names) was redeployed with the console and the shop: its
+database was kept, the console reuses the old dashboard password (`SERVICE_PASSWORD_DASHBOARD`),
+and the separate `scraping-frontend` project was deleted.
