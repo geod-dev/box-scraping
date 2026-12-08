@@ -9,7 +9,9 @@
 # The scraper reaches the shop on the internal network (http://shop:8000) with the shop
 # administrator login: products and prices go to the shop without any manual credential.
 #
-# Coolify generates the domains (SERVICE_URL_*) and the passwords (SERVICE_PASSWORD_*); set:
+# Coolify generates the domains (SERVICE_URL_*) and the passwords (SERVICE_PASSWORD_*). A
+# SERVICE_URL_<NAME>_<PORT> variable routes the domain to that container port and its value keeps
+# the port: the public URL is SERVICE_URL_<NAME>. Set:
 #   API_KEY                     required, clients of the public API send it as X-API-Key
 #                               (python -c "import secrets; print(secrets.token_urlsafe(32))")
 #   SCRAPEDO_API_KEY            required by the worker (scraping)
@@ -46,7 +48,7 @@ x-shop: &shop
     dockerfile: Dockerfile
   environment: &shop-env
     APP_ENV: prod
-    APP_URL: ${SERVICE_URL_SHOP_8000}
+    APP_URL: ${SERVICE_URL_SHOP}  # public URL, without the internal port
     APP_SECRET: ${SERVICE_PASSWORD_64_APPSECRET}
     DATABASE_URL: mysql://shopware:${SERVICE_PASSWORD_MARIADB}@shop-db:3306/shopware
     MAILER_DSN: ${MAILER_DSN:-null://null}
@@ -141,7 +143,7 @@ services:
       SCRAPER_API_KEY: ${API_KEY:?API_KEY must be set}
       DASHBOARD_PASSWORD: ${SERVICE_PASSWORD_DASHBOARD}
       SESSION_SECRET: ${SERVICE_PASSWORD_64_SESSION}
-      SHOP_PUBLIC_URL: ${SERVICE_URL_SHOP_8000}
+      SHOP_PUBLIC_URL: ${SERVICE_URL_SHOP}
     expose:
       - "3000"
     healthcheck:
@@ -196,21 +198,34 @@ services:
   # Installs Shopware on the first deployment, then migrates and updates on every deployment.
   shop-init:
     <<: *shop
-    entrypoint: ["php", "vendor/bin/shopware-deployment-helper", "run"]
+    entrypoint: ["sh", "bin/deploy-init.sh"]
     environment:
       <<: *shop-env
+      INIT_LOG_TOKEN: ${INIT_LOG_TOKEN:-}  # optional: also write the run's log (see shop/bin/deploy-init.sh)
       # First installation only (ignored afterwards).
       INSTALL_LOCALE: fr-FR
       INSTALL_CURRENCY: EUR
       INSTALL_ADMIN_USERNAME: admin
       INSTALL_ADMIN_PASSWORD: ${SERVICE_PASSWORD_SHOPADMIN}
-      SALES_CHANNEL_URL: ${SERVICE_URL_SHOP_8000}
+      SALES_CHANNEL_URL: ${SERVICE_URL_SHOP}
     depends_on:
       shop-db:
         condition: service_healthy
       shop-init-perm:
         condition: service_completed_successfully
     restart: "no"
+    exclude_from_hc: true
+
+  # Temporary (first deployment): serves the shop-init logs written under the media volume
+  # (public/media/_deploy/<INIT_LOG_TOKEN>.log), which Coolify does not show for one-shot services.
+  shop-init-log:
+    image: busybox:1.37
+    command: ["httpd", "-f", "-p", "8080", "-h", "/media/_deploy"]
+    environment:
+      SERVICE_URL_SHOPLOG_8080: ${SERVICE_URL_SHOPLOG_8080}
+    volumes:
+      - shop-media:/media:ro
+    restart: unless-stopped
     exclude_from_hc: true
 
   shop:
