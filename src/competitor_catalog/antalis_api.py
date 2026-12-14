@@ -56,6 +56,7 @@ ERROR_LABELS = {
 }
 NO_ERROR = "0000"
 NO_PRICE = "no_price"  # stored error code: the API answered without error but with no price (0)
+REJECTED = "0001"  # header: the enquiry is rejected (some of its lines are wrong)
 UNKNOWN_UNIT = "0005"
 ILLEGAL_QUANTITY = "0013"
 BACKEND_DOWN = "0090"

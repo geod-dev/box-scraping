@@ -94,7 +94,7 @@ export const TASK_UNAVAILABLE_LABELS: Record<TaskUnavailableReason, string> = {
   api_pricing_not_configured: "The pricing API credentials are not set on the server (ANTALIS_API_USER / ANTALIS_API_PASSWORD)",
   ai_review_not_configured: "Jev review is not configured on the server (TYPESAFE_API_KEY)",
   shop_export_unsupported: "This competitor is not exported to the shop",
-  shop_export_not_configured: "The shop is not configured on the server (SHOPWARE_URL / SHOPWARE_CLIENT_ID / SHOPWARE_CLIENT_SECRET)",
+  shop_export_not_configured: "The shop is not configured on the server (SHOPIFY_STORE and SHOPIFY_ACCESS_TOKEN, or SHOPIFY_CLIENT_ID / SHOPIFY_CLIENT_SECRET)",
 };
 
 export const MATCH_SORTS = ["score", "score_gap", "updated_at", "computed_at", "decided_at", "deprecated_at", "title", "id"] as const;

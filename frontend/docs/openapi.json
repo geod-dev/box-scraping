@@ -355,6 +355,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/ShopPriceJobIn"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ShopStockJobIn"
                   }
                 ],
                 "examples": [
@@ -645,6 +648,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/ShopPriceJobIn"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ShopStockJobIn"
                   }
                 ],
                 "examples": [
@@ -738,7 +744,8 @@
                     "api_price_refresh",
                     "ai_review",
                     "shop_export",
-                    "shop_price_update"
+                    "shop_price_update",
+                    "shop_stock_update"
                   ],
                   "type": "string"
                 },
@@ -9595,7 +9602,8 @@
               "api_price_refresh",
               "ai_review",
               "shop_export",
-              "shop_price_update"
+              "shop_price_update",
+              "shop_stock_update"
             ],
             "title": "Task"
           },
@@ -9850,7 +9858,8 @@
               "api_price_refresh",
               "ai_review",
               "shop_export",
-              "shop_price_update"
+              "shop_price_update",
+              "shop_stock_update"
             ],
             "title": "Task"
           },
@@ -15729,6 +15738,9 @@
               },
               {
                 "$ref": "#/components/schemas/ShopPriceJobIn"
+              },
+              {
+                "$ref": "#/components/schemas/ShopStockJobIn"
               }
             ],
             "title": "Job",
@@ -15741,7 +15753,8 @@
                 "matching": "#/components/schemas/MatchingJobIn",
                 "price_refresh": "#/components/schemas/PriceRefreshJobIn",
                 "shop_export": "#/components/schemas/ShopExportJobIn",
-                "shop_price_update": "#/components/schemas/ShopPriceJobIn"
+                "shop_price_update": "#/components/schemas/ShopPriceJobIn",
+                "shop_stock_update": "#/components/schemas/ShopStockJobIn"
               }
             }
           },
@@ -15803,7 +15816,8 @@
               "api_price_refresh",
               "ai_review",
               "shop_export",
-              "shop_price_update"
+              "shop_price_update",
+              "shop_stock_update"
             ],
             "title": "Task"
           },
@@ -16063,6 +16077,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/ShopPriceJobIn"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ShopStockJobIn"
                   }
                 ],
                 "discriminator": {
@@ -16074,7 +16091,8 @@
                     "matching": "#/components/schemas/MatchingJobIn",
                     "price_refresh": "#/components/schemas/PriceRefreshJobIn",
                     "shop_export": "#/components/schemas/ShopExportJobIn",
-                    "shop_price_update": "#/components/schemas/ShopPriceJobIn"
+                    "shop_price_update": "#/components/schemas/ShopPriceJobIn",
+                    "shop_stock_update": "#/components/schemas/ShopStockJobIn"
                   }
                 }
               },
@@ -16243,7 +16261,7 @@
           "activate": {
             "type": "boolean",
             "title": "Activate",
-            "description": "make the exported products visible and buyable; otherwise new products are created inactive and products already in the shop keep their state",
+            "description": "publish the exported products that have a price (status active); otherwise new products are created as drafts and products already in the shop keep their status",
             "default": false
           },
           "update_prices": {
@@ -16256,7 +16274,7 @@
         "additionalProperties": false,
         "type": "object",
         "title": "ShopExportOptionsIn",
-        "description": "Options of an export of scraped products to the shop (Shopware). Give the Antalis references\nto export (the products must have been scraped), a category, or both."
+        "description": "Options of an export of scraped products to the shop (Shopify). Give the Antalis references\nto export (the products must have been scraped), a category, or both."
       },
       "ShopPriceJobIn": {
         "properties": {
@@ -16309,6 +16327,58 @@
         "type": "object",
         "title": "ShopPriceOptionsIn",
         "description": "Options of a shop price update: the selling prices of the saved pricing rule are sent to the\nproducts already in the shop."
+      },
+      "ShopStockJobIn": {
+        "properties": {
+          "task": {
+            "type": "string",
+            "const": "shop_stock_update",
+            "title": "Task"
+          },
+          "options": {
+            "$ref": "#/components/schemas/ShopStockOptionsIn"
+          }
+        },
+        "type": "object",
+        "required": [
+          "task"
+        ],
+        "title": "ShopStockJobIn"
+      },
+      "ShopStockOptionsIn": {
+        "properties": {
+          "references": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 5000,
+            "title": "References",
+            "description": "only these catalog references (empty = all)"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          },
+          "force": {
+            "type": "boolean",
+            "title": "Force",
+            "description": "also send the quantities equal to the ones last sent",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ShopStockOptionsIn",
+        "description": "Options of a shop stock update: the latest availability answered by the supplier's pricing\nAPI is sent as stock to the products listed in the shop."
       },
       "SignalOut": {
         "properties": {

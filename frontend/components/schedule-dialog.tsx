@@ -33,7 +33,7 @@ import type { Estimate, MatchingMode, RecurrencePreview, Schedule, ScheduleUnit,
 
 export type ScheduleCompetitor = { key: string; name: string; tasks: Record<string, TaskAvailability> };
 
-const TASK_ORDER: TaskName[] = ["catalog_sync", "price_refresh", "api_price_refresh", "matching", "ai_review", "shop_export", "shop_price_update"];
+const TASK_ORDER: TaskName[] = ["catalog_sync", "price_refresh", "api_price_refresh", "matching", "ai_review", "shop_export", "shop_price_update", "shop_stock_update"];
 const CATEGORY_TASKS = new Set<TaskName>(["catalog_sync", "price_refresh", "api_price_refresh", "matching", "ai_review", "shop_export"]);
 const DELAY_MS = 400;
 
@@ -45,6 +45,7 @@ const TASK_HINTS: Record<TaskName, string> = {
   ai_review: "Lets Jev review the matches waiting for a human.",
   shop_export: "Creates and updates the products in the shop.",
   shop_price_update: "Sends the prices of the pricing rule to the shop. Run it after the price refreshes.",
+  shop_stock_update: "Sends the availability of the Antalis API to the shop as stock. Run it after the API prices.",
 };
 
 function parseReferences(text: string): string[] {
@@ -412,13 +413,18 @@ export function ScheduleDialog({
                   <Field label="References (one per line)">
                     <Textarea value={referencesText} onChange={(e) => setReferencesText(e.target.value)} rows={4} className="font-mono text-sm" placeholder={"503623\n402704"} />
                   </Field>
-                  <CheckField id="s-activate" checked={activate} onChange={setActivate} label="Publish the products: visible and buyable" />
+                  <CheckField id="s-activate" checked={activate} onChange={setActivate} label="Publish the products that have a price: visible and buyable" />
                   <CheckField id="s-prices" checked={updatePrices} onChange={setUpdatePrices} label="Overwrite the shop price with the scraped Antalis price" />
                   {updatePrices ? <p className="text-xs text-amber-700">Use the shop price update instead if you follow the pricing rule: this would replace its prices.</p> : null}
                 </>
               ) : null}
-              {task === "shop_price_update" ? (
-                <CheckField id="s-force" checked={force} onChange={setForce} label="Also send the prices that did not change" />
+              {task === "shop_price_update" || task === "shop_stock_update" ? (
+                <CheckField
+                  id="s-force"
+                  checked={force}
+                  onChange={setForce}
+                  label={`Also send the ${task === "shop_stock_update" ? "quantities" : "prices"} that did not change`}
+                />
               ) : null}
             </CollapsibleContent>
           </Collapsible>

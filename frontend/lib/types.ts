@@ -21,7 +21,8 @@ export type TaskName =
   | "api_price_refresh"
   | "ai_review"
   | "shop_export"
-  | "shop_price_update";
+  | "shop_price_update"
+  | "shop_stock_update";
 export type JobStatus =
   | "queued"
   | "running"

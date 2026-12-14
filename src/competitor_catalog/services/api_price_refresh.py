@@ -5,9 +5,13 @@ number, and the price unit read on the e-shop) are sent in batches to the Antali
 Price Enquiry" web service, which prices many products per call. Every answered line becomes
 one row of ``api_price_observations``, next to (never replacing) the scraped web prices.
 
-A line refused with "unknown order unit" (0005) is asked again once with an empty unit (the
-API then uses the product's sales unit). Lines refused for another reason (unknown product,
-not available...) are stored with their error code and no price.
+The API rejects a whole enquiry (header error 0001) when one of its lines is wrong: the wrong
+lines carry their own error code, the others come back unpriced. The task then asks the others
+again without the wrong lines (in two halves when the answer does not name them). A line
+refused for its unit or quantity (0005, 0013), rejected alone (0001) or answered without a price
+is asked again once with the fallback unit (``fallback_unit``, quantity 1).
+Lines refused for another reason (unknown product, not available...) are stored with their
+error code and no price.
 
 Configured per competitor in ``options.api_pricing`` of its YAML file; credentials come from
 the environment (see :mod:`competitor_catalog.antalis_api`).
@@ -30,7 +34,9 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from competitor_catalog.antalis_api import (
     ILLEGAL_QUANTITY,
+    NO_ERROR,
     NO_PRICE,
+    REJECTED,
     UNKNOWN_UNIT,
     AntalisApiAuthError,
     AntalisApiCredentials,
@@ -50,10 +56,18 @@ log = logging.getLogger(__name__)
 
 SOURCE = "antalis_stock_price"
 STEP = "fetch_api_prices"
-# Answers asked again once with an empty unit (= the product's sales unit) and quantity 1: the
-# unit/quantity read on the e-shop page may not be the ones the API expects.
-RETRY_WITH_SALES_UNIT = (UNKNOWN_UNIT, ILLEGAL_QUANTITY, NO_PRICE)
+# Answers asked again once with the fallback unit and quantity 1: the unit/quantity read on the
+# e-shop page may not be the ones the API expects.
+RETRY_WITH_FALLBACK_UNIT = (UNKNOWN_UNIT, ILLEGAL_QUANTITY, NO_PRICE, REJECTED)
 MAX_CONSECUTIVE_BATCH_FAILURES = 3
+
+
+@dataclass(frozen=True)
+class Reply:
+    """The answer to one line, and the enquiry it came in (currency, order-level charges)."""
+
+    price: LinePrice
+    enquiry: EnquiryResult
 
 
 class ApiPricingError(Exception):
@@ -78,6 +92,10 @@ class ApiPricingConfig:
     # Requested delivery date, in working days from today (the availability is given for that
     # date); null = no date sent.
     delivery_days: int | None = 1
+    # Order unit of the products the e-shop shows no unit for, and of the second attempt of a
+    # refused line. An empty unit is refused (0013) since December 2026; ZBX (the sales unit) was
+    # accepted for every product tried, whatever unit it is priced in.
+    fallback_unit: str = "ZBX"
 
     @classmethod
     def from_options(cls, options: dict[str, Any] | None) -> ApiPricingConfig:
@@ -183,11 +201,14 @@ def count_selection(session: Session, competitor_id: int, options: dict[str, Any
     return session.scalar(select(func.count()).select_from(stmt.subquery())) or 0
 
 
-def enquiry_line(product: Product) -> EnquiryLine:
+def enquiry_line(product: Product, fallback_unit: str) -> EnquiryLine:
     """The line asking the price of one stored product: its Antalis number, the price unit the
-    e-shop shows (``extra.price_unit.unitCode``) and that unit's minimum order quantity."""
+    e-shop shows (``extra.price_unit.unitCode``) and that unit's minimum order quantity; without
+    a unit on the e-shop, ``fallback_unit`` and quantity 1."""
     unit_info = (product.extra or {}).get("price_unit") or {}
     unit = str(unit_info.get("unitCode") or "").strip() if isinstance(unit_info, dict) else ""
+    if not unit:
+        return EnquiryLine(str(product.catalog_reference).strip(), fallback_unit, Decimal(1))
     quantity = Decimal(1)
     if isinstance(unit_info, dict) and unit_info.get("minOrderQty") is not None:
         try:
@@ -290,66 +311,108 @@ class ApiPriceRefresh:
 
     def _run_batch(self, batch: list[Product]) -> bool:
         """Prices one batch; False when the enquiry itself failed."""
-        lines = [enquiry_line(p) for p in batch]
-        result = self._ask(lines)
-        if result is None:
+        lines = [enquiry_line(p, self.config.fallback_unit) for p in batch]
+        replies = self._answers(lines)
+        if replies is None:
             self.counters["batches_failed"] += 1
             self.counters["products_failed"] += len(batch)
             return False
         observed_at = utcnow()
-        answers = self._match(result, lines)
-        retry: list[tuple[Product, EnquiryLine]] = []
-        final: list[tuple[Product, EnquiryLine, LinePrice | None]] = []
-        for product, line, answer in zip(batch, lines, answers, strict=True):
-            default = EnquiryLine(line.product_id, "", Decimal(1))
-            if answer is not None and answer.error_code in RETRY_WITH_SALES_UNIT and line != default:
-                retry.append((product, default))
-                self._first_attempts[product.id] = {
-                    "order_unit": line.order_unit or None,
-                    "quantity": str(line.quantity),
-                    "error_code": answer.error_code,
-                    "raw_line": answer.raw,
-                }
-            else:
-                final.append((product, line, answer))
-        if retry:
-            self.counters["unit_retries"] += len(retry)
-            second = self._ask([line for _, line in retry])
-            if second is None:  # nothing stored for them: counted as failed
-                self.counters["products_failed"] += len(retry)
-            else:
-                retry_lines = [line for _, line in retry]
-                for (product, line), answer in zip(retry, self._match(second, retry_lines), strict=True):
-                    final.append((product, line, answer))
+        lines, replies = self._retry_with_fallback_unit(batch, lines, replies)
         with transaction(self.factory) as session:
-            for product, line, answer in final:
-                if answer is None:
-                    self.counters["missing_in_answer"] += 1
+            for product, line, reply in zip(batch, lines, replies, strict=True):
+                if reply is None:
                     self.counters["products_failed"] += 1
+                    self._first_attempts.pop(product.id, None)
                     continue
-                session.add(self._observation(product, line, answer, result, observed_at))
-                if answer.ok:
+                session.add(self._observation(product, line, reply.price, reply.enquiry, observed_at))
+                if reply.price.ok:
                     self.counters["priced"] += 1
                 else:
                     self.counters["api_errors"] += 1
-                    self.error_codes[answer.error_code] += 1
-        unmatched = [line.product_id for _, line, answer in final if answer is None]
-        if unmatched:
-            log.warning(
-                "%d requested product(s) not found in the answer (e.g. %s); the answer holds %d line(s): %s",
-                len(unmatched),
-                unmatched[:5],
-                len(result.lines),
-                [(a.line_nr, a.product_id) for a in result.lines[:5]],
-            )
-            if "unmatched_sample" not in self.diagnostics:
-                self.diagnostics["unmatched_sample"] = {
-                    "requested": unmatched[:5],
-                    "answered": [{"line_nr": a.line_nr, "product_id": a.product_id} for a in result.lines[:5]],
-                    "answer_lines": len(result.lines),
-                    "header": result.raw_header,
-                }
+                    self.error_codes[reply.price.error_code] += 1
         return True
+
+    def _retry_with_fallback_unit(
+        self, batch: list[Product], lines: list[EnquiryLine], replies: list[Reply | None]
+    ) -> tuple[list[EnquiryLine], list[Reply | None]]:
+        """The lines and replies once the lines refused for their unit or quantity were asked
+        again in the fallback unit, quantity 1 (their first reply is kept for the observation)."""
+        lines, replies = list(lines), list(replies)
+        retry: dict[int, EnquiryLine] = {}
+        for i, (line, reply) in enumerate(zip(lines, replies, strict=True)):
+            fallback = EnquiryLine(line.product_id, self.config.fallback_unit, Decimal(1))
+            if reply is not None and reply.price.error_code in RETRY_WITH_FALLBACK_UNIT and line != fallback:
+                retry[i] = fallback
+                self._first_attempts[batch[i].id] = {
+                    "order_unit": line.order_unit or None,
+                    "quantity": str(line.quantity),
+                    "error_code": reply.price.error_code,
+                    "raw_line": reply.price.raw,
+                }
+        if not retry:
+            return lines, replies
+        self.counters["unit_retries"] += len(retry)
+        second = self._answers(list(retry.values()))
+        for n, (i, fallback) in enumerate(retry.items()):
+            lines[i] = fallback
+            replies[i] = second[n] if second is not None else None
+        return lines, replies
+
+    def _answers(self, lines: list[EnquiryLine]) -> list[Reply | None] | None:
+        """The reply to each line (None for a line the answer lacks); None when the enquiry failed.
+
+        The API rejects a whole enquiry (header error) when some of its lines are wrong, and does
+        not always say which: the lines carrying their own error keep that reply and the others
+        are asked again without them; when no line is named, the enquiry is asked again in two
+        halves. A line rejected alone gets the header error as its reply.
+        """
+        enquiry = self._ask(lines)
+        if enquiry is None:
+            return None
+        matched = self._match(enquiry, lines)
+        if enquiry.error_id in (None, NO_ERROR):
+            self._log_unmatched(enquiry, lines, matched)
+            return [Reply(price, enquiry) if price is not None else None for price in matched]
+        if len(lines) == 1:
+            return [Reply(_rejected(lines[0], matched[0], enquiry.error_id), enquiry)]
+        self.counters["enquiries_rejected"] += 1
+        replies: list[Reply | None] = [
+            Reply(price, enquiry) if price is not None and price.error_id != NO_ERROR else None for price in matched
+        ]
+        unsettled = [i for i, reply in enumerate(replies) if reply is None]
+        if not unsettled:
+            return replies
+        if len(unsettled) < len(lines):  # the wrong lines are named: ask the others without them
+            groups = [unsettled]
+        else:  # none is named: ask each half
+            half = len(lines) // 2
+            groups = [unsettled[:half], unsettled[half:]]
+        for group in groups:
+            again = self._answers([lines[i] for i in group])
+            for n, i in enumerate(group):
+                replies[i] = again[n] if again is not None else None
+        return replies
+
+    def _log_unmatched(self, result: EnquiryResult, lines: list[EnquiryLine], matched: list[LinePrice | None]) -> None:
+        unmatched = [line.product_id for line, price in zip(lines, matched, strict=True) if price is None]
+        if not unmatched:
+            return
+        self.counters["missing_in_answer"] += len(unmatched)
+        log.warning(
+            "%d requested product(s) not found in the answer (e.g. %s); the answer holds %d line(s): %s",
+            len(unmatched),
+            unmatched[:5],
+            len(result.lines),
+            [(a.line_nr, a.product_id) for a in result.lines[:5]],
+        )
+        if "unmatched_sample" not in self.diagnostics:
+            self.diagnostics["unmatched_sample"] = {
+                "requested": unmatched[:5],
+                "answered": [{"line_nr": a.line_nr, "product_id": a.product_id} for a in result.lines[:5]],
+                "answer_lines": len(result.lines),
+                "header": result.raw_header,
+            }
 
     @staticmethod
     def _match(result: EnquiryResult, lines: list[EnquiryLine]) -> list[LinePrice | None]:
@@ -382,7 +445,7 @@ class ApiPriceRefresh:
         if answer.order_unit and answer.order_unit != line.order_unit:
             details["answered_order_unit"] = answer.order_unit
         first = self._first_attempts.pop(product.id, None)
-        if first is not None:  # asked again with the sales unit and quantity 1
+        if first is not None:  # asked again with the fallback unit and quantity 1
             details["first_attempt"] = first
         if not answer.ok:  # what the API sent, to understand why there is no price
             details["raw_line"] = answer.raw
@@ -409,6 +472,31 @@ class ApiPriceRefresh:
             error_message=answer.error_label,
             details=details,
         )
+
+
+def _rejected(line: EnquiryLine, answer: LinePrice | None, header_error: str) -> LinePrice:
+    """The answer of a line rejected alone: its own error, else the header's (the API may send
+    the line unpriced without error, or no line at all)."""
+    if answer is not None and answer.error_id != NO_ERROR:
+        return answer
+    raw = answer.raw if answer is not None else {}
+    return LinePrice(
+        line_nr=1,
+        product_id=line.product_id,
+        order_unit=line.order_unit or None,
+        quantity=line.quantity,
+        unit_price=None,
+        price_qty=None,
+        price_unit=None,
+        material_price=None,
+        vat=None,
+        total_price=None,
+        discount=None,
+        available=None,
+        price_valid_till=None,
+        error_id=header_error,
+        raw=raw,
+    )
 
 
 def make_client(config: ApiPricingConfig) -> AntalisPriceClient:

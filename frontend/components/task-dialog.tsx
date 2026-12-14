@@ -47,6 +47,7 @@ const TITLES: Record<TaskName, string> = {
   ai_review: "Review matches with Jev",
   shop_export: "Send products to the shop",
   shop_price_update: "Update the shop prices",
+  shop_stock_update: "Update the shop stock",
 };
 
 const DESCRIPTIONS: Record<TaskName, string> = {
@@ -58,9 +59,11 @@ const DESCRIPTIONS: Record<TaskName, string> = {
   api_price_refresh:
     "Asks the competitor's pricing API for the prices of our customer account, many products per request. Stored next to the web prices, which are kept. No web page is fetched, no scraping credit.",
   shop_export:
-    "Creates or updates the products in the shop (Shopware) with everything scraped: title, descriptions, images, technical sheets, characteristics (as filterable properties), brand, weight, dimensions, minimum quantity and step, categories. Products must have been scraped first. No scraping credit.",
+    "Creates or updates the products in the Shopify store with everything scraped: title, descriptions, characteristics, images, technical sheets, brand, weight, sales unit, collections. Products must have been scraped first. No scraping credit.",
   shop_price_update:
     "Computes the selling prices with the saved pricing rule (Pricing page) and sends those that changed to the products already in the shop. No web page is fetched, no scraping credit.",
+  shop_stock_update:
+    "Sends the latest availability answered by the Antalis API (task Fetch API prices) as stock of the products in the shop. Products without an answer keep their stock. No web page is fetched, no scraping credit.",
 };
 
 const SCOPE_HINTS: Record<TaskName, Partial<Record<Scope, string>>> = {
@@ -88,6 +91,9 @@ const SCOPE_HINTS: Record<TaskName, Partial<Record<Scope, string>>> = {
   },
   shop_price_update: {
     all: "Every product already in the shop. Products without a computable price keep their shop price.",
+  },
+  shop_stock_update: {
+    all: "Every product already in the shop. The first quantity sent to a product turns its stock tracking on.",
   },
   matching: {
     all: "Every product of the competitor, against the whole Antalis catalog.",
@@ -149,7 +155,7 @@ export function TaskDialog({
           { value: "references", label: "A list of references" },
           { value: "category", label: "One category" },
         ]
-      : task === "shop_price_update"
+      : task === "shop_price_update" || task === "shop_stock_update"
         ? [{ value: "all", label: "Every product in the shop" }]
         : [
           { value: "all", label: "Whole catalog" },
@@ -172,7 +178,7 @@ export function TaskDialog({
       return { options };
     }
     if (task === "matching") return { options: { ...options, mode, reembed } };
-    if (task === "shop_price_update") {
+    if (task === "shop_price_update" || task === "shop_stock_update") {
       const max = numberField(limit);
       if (Number.isNaN(max) || max === 0) return { invalid: "Advanced options: the number of products must be at least 1." };
       return { options: { limit: max, force } };
@@ -370,17 +376,22 @@ export function TaskDialog({
                 ) : null}
                 {task === "shop_export" ? (
                   <>
-                    <CheckField id="activate" checked={activate} onChange={setActivate} label="Publish the products: visible and buyable in the shop" />
-                    {!activate ? <p className="text-xs text-muted-foreground">New products are created hidden, with the Antalis price as a placeholder; products already in the shop keep their state.</p> : null}
+                    <CheckField id="activate" checked={activate} onChange={setActivate} label="Publish the products that have a price: visible and buyable in the shop" />
+                    {!activate ? <p className="text-xs text-muted-foreground">New products are created as drafts, with the Antalis price as a placeholder; products already in the shop keep their status.</p> : null}
                     <CheckField id="update-prices" checked={updatePrices} onChange={setUpdatePrices} label="Overwrite the shop price with the scraped Antalis price" />
                     {updatePrices ? <p className="text-xs text-amber-700">Prices set in the shop for these products are replaced.</p> : null}
                     <CheckField id="include-missing" checked={includeMissing} onChange={setIncludeMissing} label="Include the products flagged missing" />
                     <NumberField id="limit" label="At most … products" value={limit} onChange={setLimit} placeholder="All" />
                   </>
                 ) : null}
-                {task === "shop_price_update" ? (
+                {task === "shop_price_update" || task === "shop_stock_update" ? (
                   <>
-                    <CheckField id="force" checked={force} onChange={setForce} label="Also send the prices that did not change since the last update" />
+                    <CheckField
+                      id="force"
+                      checked={force}
+                      onChange={setForce}
+                      label={`Also send the ${task === "shop_stock_update" ? "quantities" : "prices"} that did not change since the last update`}
+                    />
                     <NumberField id="limit" label="At most … products" value={limit} onChange={setLimit} placeholder="All" />
                   </>
                 ) : null}

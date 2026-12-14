@@ -26,8 +26,8 @@ from competitor_catalog.db.models import (
 from competitor_catalog.matching.service import MatchingRuntime
 from competitor_catalog.services import api_price_refresh as api_pricing
 from competitor_catalog.services import jobs as job_service
-from competitor_catalog.services import shop_export
 from competitor_catalog.services.estimates import estimate_job
+from competitor_catalog.shop.config import sells_in_shop
 
 
 def job_out(job: WorkerJob, competitor_key: str) -> schemas.JobOut:
@@ -169,7 +169,7 @@ def competitor_detail(
                 continue
             if task == "api_price_refresh" and not api_pricing.supports_api_pricing(config):
                 continue
-            if task in job_service.SHOP_TASKS and not shop_export.supports_shop_export(config):
+            if task in job_service.SHOP_TASKS and not sells_in_shop(config):
                 continue
             if task == "ai_review" and (matching is None or competitor.key == matching.config.reference_competitor):
                 continue

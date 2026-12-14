@@ -20,6 +20,7 @@ JobTask = Literal[
     "ai_review",
     "shop_export",
     "shop_price_update",
+    "shop_stock_update",
 ]
 JobStatus = Literal["queued", "running", "paused", "succeeded", "partial", "failed", "cancelled", "interrupted"]
 WorkerState = Literal["idle", "queued", "running", "pausing", "paused", "resuming", "stopping"]
@@ -189,7 +190,7 @@ class AiReviewJobIn(BaseModel):
 
 
 class ShopExportOptionsIn(BaseModel):
-    """Options of an export of scraped products to the shop (Shopware). Give the Antalis references
+    """Options of an export of scraped products to the shop (Shopify). Give the Antalis references
     to export (the products must have been scraped), a category, or both."""
 
     model_config = ConfigDict(extra="forbid")
@@ -202,8 +203,8 @@ class ShopExportOptionsIn(BaseModel):
     include_missing: bool = Field(False, description="also export products no longer seen on the site")
     activate: bool = Field(
         False,
-        description="make the exported products visible and buyable; otherwise new products are created inactive "
-        "and products already in the shop keep their state",
+        description="publish the exported products that have a price (status active); otherwise new products are "
+        "created as drafts and products already in the shop keep their status",
     )
     update_prices: bool = Field(
         False,
@@ -233,6 +234,24 @@ class ShopPriceOptionsIn(BaseModel):
 class ShopPriceJobIn(BaseModel):
     task: Literal["shop_price_update"]
     options: ShopPriceOptionsIn = Field(default_factory=ShopPriceOptionsIn)
+
+
+class ShopStockOptionsIn(BaseModel):
+    """Options of a shop stock update: the latest availability answered by the supplier's pricing
+    API is sent as stock to the products listed in the shop."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    references: list[str] = Field(
+        default_factory=list, max_length=5000, description="only these catalog references (empty = all)"
+    )
+    limit: int | None = Field(None, ge=1)
+    force: bool = Field(False, description="also send the quantities equal to the ones last sent")
+
+
+class ShopStockJobIn(BaseModel):
+    task: Literal["shop_stock_update"]
+    options: ShopStockOptionsIn = Field(default_factory=ShopStockOptionsIn)
 
 
 class MatchingOptionsIn(BaseModel):
@@ -270,7 +289,8 @@ JobIn = Annotated[
     | ApiPriceRefreshJobIn
     | AiReviewJobIn
     | ShopExportJobIn
-    | ShopPriceJobIn,
+    | ShopPriceJobIn
+    | ShopStockJobIn,
     Field(discriminator="task"),
 ]
 

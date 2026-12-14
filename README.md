@@ -1,4 +1,4 @@
-# Packaging shop: competitor scraper, console and e-shop
+# Packaging shop: competitor scraper, console and Shopify store
 
 An e-shop of packaging products (sourced from Antalis) whose prices follow the competitors:
 
@@ -6,9 +6,9 @@ An e-shop of packaging products (sourced from Antalis) whose prices follow the c
    Cenpac, carton.fr), and matches every competitor product with the Antalis product it
    corresponds to;
 2. the **console** is where you plan the recurring jobs, review the matches, define the pricing
-   rule or formula, and send products and prices to the shop;
-3. the **shop** (Shopware 6) sells the products: catalog, cart, checkout, customer accounts,
-   emails, invoices, legal pages.
+   rule or formula, and send products, prices and stock to the shop;
+3. the **shop** is a Shopify store that sells the products (catalog, cart, checkout, customer
+   accounts); the worker keeps it up to date through its Admin API ([docs/shop.md](docs/shop.md)).
 
 ```mermaid
 flowchart LR
@@ -18,7 +18,7 @@ flowchart LR
     worker[worker:<br/>jobs + schedules] --- db
   end
   console[console - Next.js] -->|server side| api
-  worker -->|products, prices| shop[shop - Shopware]
+  worker -->|products, prices, stock| shop[(Shopify store)]
 ```
 
 ## Repository
@@ -27,9 +27,8 @@ flowchart LR
 |---|---|---|---|
 | `/` (`src/`, `config/`, `migrations/`, `tests/`) | scraper: API + worker | Python 3.12, FastAPI, SQLAlchemy, PostgreSQL | [docs/scraper.md](docs/scraper.md), [API guide](docs/api/README.md) |
 | [`frontend/`](frontend/) | console (dashboard) | Next.js 16, React 19, shadcn/ui | [frontend/README.md](frontend/README.md) |
-| [`shop/`](shop/) | e-shop | Shopware 6.7, MariaDB | [shop/README.md](shop/README.md) |
-| `docs/` | reference: scraper, API, deployment, observations of each competitor site | | |
-| `docker-compose.coolify.yml` | production: the whole project as one Coolify resource | | [docs/deployment.md](docs/deployment.md) |
+| `docs/` | reference: scraper, API, shop, deployment, observations of each competitor site | | [docs/shop.md](docs/shop.md) |
+| `docker-compose.coolify.yml` | production: scraper and console as one Coolify resource | | [docs/deployment.md](docs/deployment.md) |
 | `.github/workflows/ci.yml` | checks of each part (tests, lint, type check, image builds) | | |
 
 ## Local development
@@ -49,7 +48,8 @@ cd frontend && cp .env.example .env.local   # SCRAPER_API_KEY = the API_KEY abov
 npm install && npm run dev
 ```
 
-The shop runs in Docker: [shop/README.md](shop/README.md#run-it-locally). Scraping costs
+The shop tasks need a Shopify store (a development store is free): set `SHOPIFY_*` in `.env`
+and check with `uv run catalog-scraper shop-check` ([docs/shop.md](docs/shop.md)). Scraping costs
 Scrape.do credits and local data is thrown away: scrape a few pages only when a test needs it.
 
 ## Checks
@@ -65,4 +65,4 @@ to `frontend/docs/openapi.json`).
 
 ## Deployment
 
-One Coolify resource for everything: [docs/deployment.md](docs/deployment.md).
+One Coolify resource for the scraper and the console: [docs/deployment.md](docs/deployment.md).

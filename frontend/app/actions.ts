@@ -144,8 +144,8 @@ function taskOptions(task: TaskName, o: TaskOptions): { options: Record<string, 
       },
     };
   }
-  if (task === "shop_price_update") {
-    if (o.retryFailedRunId !== undefined || o.categoryId !== undefined) return { error: "A shop price update covers every product in the shop." };
+  if (task === "shop_price_update" || task === "shop_stock_update") {
+    if (o.retryFailedRunId !== undefined || o.categoryId !== undefined) return { error: "A shop update covers every product in the shop." };
     if (o.limit !== undefined && !isPositiveInt(o.limit)) return { error: "Invalid number of products." };
     return { options: { force: o.force === true ? true : undefined, limit: o.limit } };
   }

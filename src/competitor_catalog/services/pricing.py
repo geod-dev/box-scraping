@@ -42,7 +42,8 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from competitor_catalog.db.models import AppSetting, Competitor, Product, ProductMatch
-from competitor_catalog.services import pricing_formula, shop_export
+from competitor_catalog.services import pricing_formula
+from competitor_catalog.shop.config import sells_in_shop
 
 SETTINGS_KEY = "pricing"
 REFERENCES = ("cheapest", "median", "average")
@@ -217,7 +218,7 @@ ORDER BY product_id, observed_at DESC, id DESC
 def reference_competitor(session: Session) -> Competitor | None:
     """The competitor whose products are sold in the shop (the one with ``options.shop_export``)."""
     for competitor in session.scalars(select(Competitor).where(Competitor.enabled).order_by(Competitor.id)):
-        if shop_export.supports_shop_export(competitor):
+        if sells_in_shop(competitor):
             return competitor
     return None
 

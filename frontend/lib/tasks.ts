@@ -63,4 +63,5 @@ export const TASK_LABELS: Record<TaskName, string> = {
   ai_review: "Jev review",
   shop_export: "Shop export",
   shop_price_update: "Shop prices",
+  shop_stock_update: "Shop stock",
 };

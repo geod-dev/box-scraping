@@ -29,10 +29,13 @@ from competitor_catalog.db.models import (
     ProductMatch,
     ScrapeRun,
     ScrapeRunItem,
+    ShopListing,
     WorkerJob,
 )
 from competitor_catalog.matching.config import EmbeddingSettings, MatchingConfig
 from competitor_catalog.services.runs import utcnow
+from competitor_catalog.shop.shopify import STOCK_BATCH as SHOP_STOCK_BATCH
+from competitor_catalog.shop.shopify import VARIANT_BATCH as SHOP_PRICE_BATCH
 
 # Measured duration of one Scrape.do request (no rendering). The crawl delay counts from
 # request start, so a request takes the longer of the two.
@@ -46,8 +49,9 @@ MATCH_SECONDS_PER_PRODUCT = 0.02
 # Pricing API (Antalis): one SOAP enquiry prices a batch of products (not measured yet).
 API_ENQUIRY_SECONDS = 3.0
 AI_REVIEW_SECONDS = 2.0  # one TypeSafe Jev request (not measured yet)
-SHOP_PRICE_BATCH_SECONDS = 2.0  # one sync call of 100 product prices
-SHOP_EXPORT_SECONDS = 3.0  # one product: sync calls + the shop downloading its images (measured locally ~2-3 s)
+SHOP_PRICE_BATCH_SECONDS = 2.5  # the API restores 100 cost points per second
+SHOP_STOCK_BATCH_SECONDS = 2.0
+SHOP_EXPORT_SECONDS = 3.0  # one product: a few API calls + the shop downloading its images (assumed)
 
 
 @dataclass
@@ -160,6 +164,8 @@ def estimate_job(
         return estimate_shop_export(session, competitor_id, options)
     if task == "shop_price_update":
         return estimate_shop_prices(session, competitor_id, options)
+    if task == "shop_stock_update":
+        return estimate_shop_stock(session, competitor_id, options)
     spr, spr_basis = seconds_per_request(session, competitor_id, config)
     estimate = Estimate(task=task, seconds_per_request=round(spr, 2), basis=[spr_basis])
     if task == "catalog_sync":
@@ -474,17 +480,24 @@ def estimate_shop_export(session: Session, competitor_id: int, options: dict[str
     )
 
 
-def estimate_shop_prices(session: Session, competitor_id: int, options: dict[str, Any]) -> Estimate:
-    """Shop price update: prices computed locally, sent by batches of 100 (one Admin API call each)."""
-    stmt = select(func.count()).where(
-        Product.competitor_id == competitor_id, Product.status == "active", Product.catalog_reference.is_not(None)
+def _listed_products(session: Session, competitor_id: int, options: dict[str, Any]) -> int:
+    """Products listed in the shop (``shop_listings``) selected by ``references`` and ``limit``."""
+    stmt = (
+        select(func.count())
+        .select_from(ShopListing)
+        .join(Product, Product.id == ShopListing.product_id)
+        .where(Product.competitor_id == competitor_id)
     )
     if options.get("references"):
         stmt = stmt.where(Product.catalog_reference.in_(options["references"]))
     products = session.scalar(stmt) or 0
-    if options.get("limit"):
-        products = min(products, int(options["limit"]))
-    requests = -(-products // 100)
+    return min(products, int(options["limit"])) if options.get("limit") else products
+
+
+def estimate_shop_prices(session: Session, competitor_id: int, options: dict[str, Any]) -> Estimate:
+    """Shop price update: prices computed locally, sent by batches (one Admin API call each)."""
+    products = _listed_products(session, competitor_id, options)
+    requests = -(-products // SHOP_PRICE_BATCH)
     return Estimate(
         task="shop_price_update",
         products=products,
@@ -493,7 +506,27 @@ def estimate_shop_prices(session: Session, competitor_id: int, options: dict[str
         seconds=round(requests * SHOP_PRICE_BATCH_SECONDS + products * 0.002),
         credits=0,
         basis=[
-            f"{products} reference product(s) priced with the saved pricing rule",
-            f"changed prices sent by batches of 100, ~{SHOP_PRICE_BATCH_SECONDS:.0f} s per batch (assumed)",
+            f"{products} product(s) listed in the shop, priced with the saved pricing rule",
+            f"changed prices sent by batches of {SHOP_PRICE_BATCH}, ~{SHOP_PRICE_BATCH_SECONDS:.1f} s per batch "
+            "(assumed: the shop's API rate limit)",
+        ],
+    )
+
+
+def estimate_shop_stock(session: Session, competitor_id: int, options: dict[str, Any]) -> Estimate:
+    """Shop stock update: availability read locally, quantities sent by batches."""
+    products = _listed_products(session, competitor_id, options)
+    requests = -(-products // SHOP_STOCK_BATCH)
+    return Estimate(
+        task="shop_stock_update",
+        products=products,
+        requests=requests,
+        seconds_per_request=SHOP_STOCK_BATCH_SECONDS,
+        seconds=round(requests * SHOP_STOCK_BATCH_SECONDS),
+        credits=0,
+        basis=[
+            f"{products} product(s) listed in the shop, with the latest availability of the supplier's API",
+            f"changed quantities sent by batches of {SHOP_STOCK_BATCH}, ~{SHOP_STOCK_BATCH_SECONDS:.0f} s per batch "
+            "(assumed)",
         ],
     )

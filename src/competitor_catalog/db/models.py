@@ -61,6 +61,7 @@ JOB_TASKS = (
     "ai_review",
     "shop_export",
     "shop_price_update",
+    "shop_stock_update",
 )
 SCHEDULE_UNITS = ("hours", "days", "weeks", "months")
 JOB_STATUSES = ("queued", "running", "paused", "succeeded", "partial", "failed", "cancelled", "interrupted")
@@ -762,7 +763,7 @@ class ShopPrice(Base):
     """The selling price last computed and pushed to the shop for one reference product."""
 
     __tablename__ = "shop_prices"
-    __table_comment__ = "Selling prices pushed to the shop (Shopware) by the shop_price_update task"
+    __table_comment__ = "Selling prices pushed to the shop by the shop_price_update task"
 
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), primary_key=True)
     net_price: Mapped[Decimal] = mapped_column(Numeric, comment="price excl. VAT of one sales unit")
@@ -773,3 +774,28 @@ class ShopPrice(Base):
     details: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
     pushed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     job_id: Mapped[int | None] = mapped_column(ForeignKey("worker_jobs.id", ondelete="SET NULL"))
+
+
+class ShopListing(Base):
+    """Where a reference product is sold in the shop (written by the ``shop_export`` task)."""
+
+    __tablename__ = "shop_listings"
+    __table_comment__ = "Reference products listed in the shop (Shopify ids), with what was last sent"
+
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), primary_key=True)
+    shop_product_id: Mapped[str] = mapped_column(Text, comment="Shopify product GID")
+    shop_variant_id: Mapped[str] = mapped_column(Text, comment="Shopify variant GID (one variant per product)")
+    shop_inventory_item_id: Mapped[str] = mapped_column(Text, comment="Shopify inventory item GID")
+    image_urls: Mapped[list[str]] = mapped_column(
+        JSONB, server_default=text("'[]'::jsonb"), comment="source URLs of the images last sent"
+    )
+    documents: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, server_default=text("'{}'::jsonb"), comment="source URL -> {file_id, url} of the hosted documents"
+    )
+    exported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    job_id: Mapped[int | None] = mapped_column(ForeignKey("worker_jobs.id", ondelete="SET NULL"))
+    stock_tracked: Mapped[bool] = mapped_column(
+        Boolean, server_default=text("false"), comment="the shop tracks its inventory (set by shop_stock_update)"
+    )
+    stock_quantity: Mapped[int | None] = mapped_column(Integer, comment="available quantity last sent")
+    stock_pushed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

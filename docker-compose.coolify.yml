@@ -1,27 +1,26 @@
-# Production deployment of the whole project: ONE Coolify resource ("Docker Compose" build pack,
-# base directory /, this file). See docs/deployment.md for the step-by-step guide.
+# Production deployment of the scraper and its console: ONE Coolify resource ("Docker Compose"
+# build pack, base directory /, this file). See docs/deployment.md for the step-by-step guide.
 #
 #   scraper   db (PostgreSQL), api (HTTP API, port 8000), worker (jobs + recurring schedules)
 #   console   console (Next.js dashboard, port 3000): talks to the api on the internal network
-#   shop      shop-db (MariaDB), shop-init (install / migrate, then exits), shop (FrankenPHP,
-#             port 8000), shop-worker (message queue), shop-scheduler (Shopware scheduled tasks)
 #
-# The scraper reaches the shop on the internal network (http://shop:8000) with the shop
-# administrator login: products and prices go to the shop without any manual credential.
+# The shop is a Shopify store (hosted by Shopify): the worker sends it the products, prices and
+# stock through the Admin API (docs/shop.md).
 #
 # Coolify generates the domains (SERVICE_URL_*) and the passwords (SERVICE_PASSWORD_*). A
-# SERVICE_URL_<NAME>_<PORT> variable routes the domain to that container port and its value keeps
-# the port: the public URL is SERVICE_URL_<NAME>. Set:
+# SERVICE_URL_<NAME>_<PORT> variable routes the domain to that container port. Set:
 #   API_KEY                     required, clients of the public API send it as X-API-Key
 #                               (python -c "import secrets; print(secrets.token_urlsafe(32))")
 #   SCRAPEDO_API_KEY            required by the worker (scraping)
 #   VOYAGE_API_KEY              optional: product matching (embeddings)
-#   ANTALIS_API_USER/_PASSWORD  optional: Antalis customer prices (task api_price_refresh)
+#   ANTALIS_API_USER/_PASSWORD  optional: Antalis customer prices and availability (task api_price_refresh)
 #   TYPESAFE_API_KEY            optional: AI review of matches (task ai_review)
-#   MAILER_DSN                  optional: emails of the shop, e.g. smtp://user:pass@host:587
+#   SHOPIFY_STORE               optional: the shop (my-store or my-store.myshopify.com), with
+#   SHOPIFY_ACCESS_TOKEN          the Admin API token of its app, or
+#   SHOPIFY_CLIENT_ID/_SECRET     the credentials of a Dev Dashboard app (docs/shop.md)
+#   SHOP_PUBLIC_URL             optional: the storefront, linked from the console
 #   CORS_ORIGINS                optional, origins allowed to call the public API (default: none)
-# Logins: console = password SERVICE_PASSWORD_DASHBOARD; shop admin (/admin) = admin /
-# SERVICE_PASSWORD_SHOPADMIN (both shown in Coolify > Environment variables).
+# Login: console = password SERVICE_PASSWORD_DASHBOARD (shown in Coolify > Environment variables).
 #
 # Coolify-only keys: exclude_from_hc (remove them for a plain `docker compose` run).
 
@@ -34,38 +33,11 @@ x-scraper-env: &scraper-env
   ANTALIS_API_DELIVERY_ADDRESS_ID: ${ANTALIS_API_DELIVERY_ADDRESS_ID:-}
   TYPESAFE_API_KEY: ${TYPESAFE_API_KEY:-}
   TYPESAFE_MODEL: ${TYPESAFE_MODEL:-jev-latest}
-  # The bundled shop; an integration (SHOPWARE_CLIENT_ID / _SECRET) replaces the admin login.
-  SHOPWARE_URL: ${SHOPWARE_URL:-http://shop:8000}
-  SHOPWARE_ADMIN_USER: admin
-  SHOPWARE_ADMIN_PASSWORD: ${SERVICE_PASSWORD_SHOPADMIN}
-  SHOPWARE_CLIENT_ID: ${SHOPWARE_CLIENT_ID:-}
-  SHOPWARE_CLIENT_SECRET: ${SHOPWARE_CLIENT_SECRET:-}
+  SHOPIFY_STORE: ${SHOPIFY_STORE:-}
+  SHOPIFY_ACCESS_TOKEN: ${SHOPIFY_ACCESS_TOKEN:-}
+  SHOPIFY_CLIENT_ID: ${SHOPIFY_CLIENT_ID:-}
+  SHOPIFY_CLIENT_SECRET: ${SHOPIFY_CLIENT_SECRET:-}
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
-
-x-shop: &shop
-  build:
-    context: ./shop
-    dockerfile: Dockerfile
-  environment: &shop-env
-    APP_ENV: prod
-    APP_URL: ${SERVICE_URL_SHOP}  # public URL, without the internal port
-    APP_SECRET: ${SERVICE_PASSWORD_64_APPSECRET}
-    DATABASE_URL: mysql://shopware:${SERVICE_PASSWORD_MARIADB}@shop-db:3306/shopware
-    MAILER_DSN: ${MAILER_DSN:-null://null}
-    SHOPWARE_ADMIN_WORKER: "0"
-    SHOPWARE_HTTP_CACHE_ENABLED: "1"
-    # Coolify's proxy terminates HTTPS: trust it so that Shopware builds https:// URLs.
-    TRUSTED_PROXIES: REMOTE_ADDR
-    SYMFONY_TRUSTED_PROXIES: REMOTE_ADDR
-    LOCK_DSN: flock
-    DO_NOT_TRACK: "1"
-  volumes:
-    - shop-files:/var/www/html/files
-    - shop-media:/var/www/html/public/media
-    - shop-thumbnail:/var/www/html/public/thumbnail
-    - shop-theme:/var/www/html/public/theme
-    - shop-sitemap:/var/www/html/public/sitemap
-  restart: unless-stopped
 
 services:
   # ------------------------------------------------------------------ scraper
@@ -143,7 +115,7 @@ services:
       SCRAPER_API_KEY: ${API_KEY:?API_KEY must be set}
       DASHBOARD_PASSWORD: ${SERVICE_PASSWORD_DASHBOARD}
       SESSION_SECRET: ${SERVICE_PASSWORD_64_SESSION}
-      SHOP_PUBLIC_URL: ${SERVICE_URL_SHOP}
+      SHOP_PUBLIC_URL: ${SHOP_PUBLIC_URL:-}
     expose:
       - "3000"
     healthcheck:
@@ -158,99 +130,5 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
-  # ------------------------------------------------------------------ shop
-  shop-db:
-    image: mariadb:11.8
-    environment:
-      MARIADB_DATABASE: shopware
-      MARIADB_USER: shopware
-      MARIADB_PASSWORD: ${SERVICE_PASSWORD_MARIADB}
-      MARIADB_ROOT_PASSWORD: ${SERVICE_PASSWORD_MARIADBROOT}
-    command:
-      - --sql_mode=STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION
-      - --log_bin_trust_function_creators=1
-      - --group_concat_max_len=320000
-      - --default-time-zone=+00:00
-      - --innodb_buffer_pool_size=512M
-    volumes:
-      - shop-db-data:/var/lib/mysql
-    healthcheck:
-      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
-      start_period: 20s
-      interval: 10s
-      timeout: 5s
-      retries: 10
-    restart: unless-stopped
-
-  # Named volumes are created root-owned; the shop runs as uid 82.
-  shop-init-perm:
-    image: alpine
-    command: chown 82:82 /var/www/html/files /var/www/html/public/media /var/www/html/public/thumbnail /var/www/html/public/theme /var/www/html/public/sitemap
-    volumes:
-      - shop-files:/var/www/html/files
-      - shop-media:/var/www/html/public/media
-      - shop-thumbnail:/var/www/html/public/thumbnail
-      - shop-theme:/var/www/html/public/theme
-      - shop-sitemap:/var/www/html/public/sitemap
-    restart: "no"
-    exclude_from_hc: true
-
-  # Installs Shopware on the first deployment, then migrates and updates on every deployment.
-  shop-init:
-    <<: *shop
-    entrypoint: ["sh", "bin/deploy-init.sh"]
-    environment:
-      <<: *shop-env
-      # First installation only (ignored afterwards).
-      INSTALL_LOCALE: fr-FR
-      INSTALL_CURRENCY: EUR
-      INSTALL_ADMIN_USERNAME: admin
-      INSTALL_ADMIN_PASSWORD: ${SERVICE_PASSWORD_SHOPADMIN}
-      SALES_CHANNEL_URL: ${SERVICE_URL_SHOP}
-    depends_on:
-      shop-db:
-        condition: service_healthy
-      shop-init-perm:
-        condition: service_completed_successfully
-    restart: "no"
-    exclude_from_hc: true
-
-  shop:
-    <<: *shop
-    environment:
-      <<: *shop-env
-      SERVICE_URL_SHOP_8000: ${SERVICE_URL_SHOP_8000}
-    expose:
-      - "8000"
-    depends_on:
-      shop-init:
-        condition: service_completed_successfully
-
-  shop-worker:
-    <<: *shop
-    entrypoint: ["php", "bin/console", "messenger:consume", "async", "low_priority", "--time-limit=300", "--memory-limit=512M"]
-    healthcheck:  # the base image probes the web server, which this service does not run
-      disable: true
-    depends_on:
-      shop-init:
-        condition: service_completed_successfully
-    exclude_from_hc: true
-
-  shop-scheduler:
-    <<: *shop
-    entrypoint: ["php", "bin/console", "scheduled-task:run"]
-    healthcheck:  # the base image probes the web server, which this service does not run
-      disable: true
-    depends_on:
-      shop-init:
-        condition: service_completed_successfully
-    exclude_from_hc: true
-
 volumes:
   pgdata:
-  shop-db-data:
-  shop-files:
-  shop-media:
-  shop-thumbnail:
-  shop-theme:
-  shop-sitemap:

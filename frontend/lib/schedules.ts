@@ -12,6 +12,7 @@ export const TASK_COLORS: Record<TaskName, { bar: string; dot: string; outline: 
   ai_review: { bar: "bg-fuchsia-500", dot: "bg-fuchsia-500", outline: "border-fuchsia-500 bg-fuchsia-100/70", ring: "border-fuchsia-500" },
   shop_export: { bar: "bg-emerald-500", dot: "bg-emerald-500", outline: "border-emerald-500 bg-emerald-100/70", ring: "border-emerald-500" },
   shop_price_update: { bar: "bg-indigo-500", dot: "bg-indigo-500", outline: "border-indigo-500 bg-indigo-100/70", ring: "border-indigo-500" },
+  shop_stock_update: { bar: "bg-lime-500", dot: "bg-lime-500", outline: "border-lime-500 bg-lime-100/70", ring: "border-lime-500" },
 };
 
 export const UNIT_LABELS: Record<ScheduleUnit, [string, string]> = {
@@ -58,7 +59,7 @@ export function taskOptionsOf(task: TaskName, options: Record<string, unknown>):
       includeMissing: bool("include_missing"),
       limit: num("limit"),
     });
-  if (task === "shop_price_update") Object.assign(result, { force: bool("force"), limit: num("limit") });
+  if (task === "shop_price_update" || task === "shop_stock_update") Object.assign(result, { force: bool("force"), limit: num("limit") });
   return result;
 }
 
@@ -73,7 +74,7 @@ export function optionsSummary(task: TaskName, options: Record<string, unknown>)
   if (task === "matching" && typeof options.mode === "string" && options.mode !== "incremental") parts.push(`mode ${options.mode}`);
   if (options.activate === true) parts.push("publishes");
   if (options.update_prices === true) parts.push("overwrites prices");
-  if (options.force === true) parts.push("sends every price");
+  if (options.force === true) parts.push(task === "shop_stock_update" ? "sends every quantity" : "sends every price");
   if (options.dry_run === true) parts.push("suggestions only");
   return parts.length ? parts.join(" · ") : null;
 }

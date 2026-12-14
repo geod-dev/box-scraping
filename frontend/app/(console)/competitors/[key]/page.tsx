@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { BadgeEuroIcon, CalculatorIcon, DatabaseZapIcon, ExternalLinkIcon, GitCompareArrowsIcon, PauseIcon, PlayIcon, RotateCcwIcon, ShoppingBagIcon, SquareIcon, TagIcon, type LucideIcon } from "lucide-react";
+import { BadgeEuroIcon, CalculatorIcon, DatabaseZapIcon, ExternalLinkIcon, GitCompareArrowsIcon, PackageCheckIcon, PauseIcon, PlayIcon, RotateCcwIcon, ShoppingBagIcon, SquareIcon, TagIcon, type LucideIcon } from "lucide-react";
 import { restartJob, workerControl } from "@/app/actions";
 import { ActionButton } from "@/components/action-button";
 import { EstimateLine, isActiveJob, isRestartableJob, JobCategory, JobOrigin } from "@/components/job-progress";
@@ -32,7 +32,7 @@ const TASKS: { task: TaskName; label: string; description: string; icon: LucideI
   {
     task: "shop_export",
     label: "Send to the shop",
-    description: "Create or update products in the shop from a list of references: texts, images, technical sheets, characteristics, categories. No scraping credit.",
+    description: "Create or update products in the Shopify store from a list of references: texts, images, technical sheets, characteristics, collections. No scraping credit.",
     icon: ShoppingBagIcon,
   },
   {
@@ -40,6 +40,12 @@ const TASKS: { task: TaskName; label: string; description: string; icon: LucideI
     label: "Update shop prices",
     description: "Compute the selling prices with the pricing rule and send those that changed to the shop. No scraping credit.",
     icon: CalculatorIcon,
+  },
+  {
+    task: "shop_stock_update",
+    label: "Update shop stock",
+    description: "Send the availability answered by the Antalis API as stock of the products in the shop. No scraping credit.",
+    icon: PackageCheckIcon,
   },
 ];
 
@@ -70,10 +76,9 @@ export default async function CompetitorDetailPage({ params }: { params: Promise
   const state = worker.state;
   // The reference catalog itself is never matched.
   const isReference = worker.tasks?.matching?.reason === "matching_reference";
-  // The API price and shop export tasks are only listed by the API for the competitors that have them.
-  const tasks = TASKS.filter(
-    (t) => !(t.task === "matching" && isReference) && (t.task !== "api_price_refresh" || worker.tasks?.api_price_refresh) && (t.task !== "shop_export" || worker.tasks?.shop_export) && (t.task !== "shop_price_update" || worker.tasks?.shop_price_update),
-  );
+  // The API price and shop tasks are only listed by the API for the competitors that have them.
+  const optional = new Set<TaskName>(["api_price_refresh", "shop_export", "shop_price_update", "shop_stock_update"]);
+  const tasks = TASKS.filter((t) => !(t.task === "matching" && isReference) && (!optional.has(t.task) || worker.tasks?.[t.task]));
   const [matching, categories] = await Promise.all([
     isReference ? null : settle(apiFetch<MatchingSummary[]>("/matching/summary", { query: { competitor: competitor.key } })),
     jobCategoryNames([job, lastJob]),

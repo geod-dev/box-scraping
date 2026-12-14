@@ -76,7 +76,7 @@ uv run catalog-scraper price-refresh --competitor antalis_fr
 | `HTML_ARCHIVE_DIR` | no | if set, every fetched page is saved there (debugging, new fixtures) |
 | `API_KEY` | API | key clients send as `X-API-Key` (`API_AUTH_DISABLED=true`: no auth, local dev only) |
 | `CORS_ORIGINS`, `API_HOST`, `API_PORT` | no | API: origins allowed to call it from a browser (default `*`; empty = none), bind address (`0.0.0.0:8000`) |
-| `SHOPWARE_URL` + (`SHOPWARE_CLIENT_ID`, `SHOPWARE_CLIENT_SECRET`) or (`SHOPWARE_ADMIN_USER`, `SHOPWARE_ADMIN_PASSWORD`) | shop tasks | the shop: an integration (preferred) or the administrator login (`shop_export`, `shop_price_update`) |
+| `SHOPIFY_STORE` + `SHOPIFY_ACCESS_TOKEN` (or `SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET`) | shop tasks | the Shopify store and its Admin API credentials (`shop_export`, `shop_price_update`, `shop_stock_update`): [shop.md](shop.md) |
 | `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_POOL_RECYCLE_SECONDS`, `DB_POOL_TIMEOUT_SECONDS` | no | connection pool (10, 20, 1800, 30) |
 | `WORKER_MAX_CONCURRENT_JOBS`, `WORKER_POLL_SECONDS`, `STALE_JOB_MINUTES`, `WORKER_SHUTDOWN_GRACE_SECONDS` | no | worker tuning (4, 3, 2, 75) |
 | `WORKER_AUTO_RESUME` | no | worker: restart the jobs interrupted by a worker restart/redeploy at start-up (default `true`) |
@@ -193,48 +193,18 @@ uv run catalog-scraper api-price-refresh --category HQ02947 --limit 200
 ### Operation D - `shop-export` (scraped products to the shop)
 
 ```bash
-uv run catalog-scraper shop-setup                                  # once: French VAT/texts, custom fields
+uv run catalog-scraper shop-check                                  # the Shopify credentials and permissions
 uv run catalog-scraper shop-export 503623 402704 400875            # these Antalis references
 uv run catalog-scraper shop-export --file refs.txt --activate      # a list (lines, commas or spaces), published
 uv run catalog-scraper shop-export --category HQ02947 --limit 50
 ```
 
 Also a worker job (task `shop_export`, dashboard: **Send to the shop** on the Antalis page, where
-the references are pasted from a spreadsheet). For each product, everything the scraper knows
-goes to the shop (Shopware, `shop/`), through its Admin API:
-
-| scraped | in the shop |
-|---|---|
-| title, short + long description | name, description (HTML), SEO title/description |
-| images | product images, downloaded by the shop from the Antalis URLs (cover = first) |
-| technical sheets (PDF, `extra.documents`) | shop media, linked from the description ("Documentation") |
-| characteristics (`attributes`) | **properties**: specifications table of the product page, filters of the category pages |
-| category path | shop categories (`options.shop_export.category_skip_levels` top levels skipped) |
-| brand (except "Sans marque") | manufacturer |
-| weight, dimensions (`normalized_attributes`) | weight (kg), length/width/height (mm) |
-| sales unit (`extra.price_unit`) | minimum quantity, quantity step, pack unit ("unité") |
-| "Livraison en 24/48H" | delivery time 1-2 days |
-| reference, URL | product number (+ `product_number_prefix`), custom fields `antalis_*` |
-
-* **Idempotent**: shop ids are derived from the Antalis data (`shopware.stable_id`), so exporting
-  again updates the same records; images and sheets already stored are not downloaded again; the
-  categories, properties and images a product no longer has are unlinked.
-* **What the export owns**: texts, images, properties, categories of the product are rewritten
-  on every export. Categories, property values and brands that already exist in the shop are
-  only linked, never renamed: edit them freely in the shop admin.
-* **What the shop owns**: price and visibility. A new product is created **inactive**, with the
-  latest scraped Antalis price as a placeholder (excl. VAT, 0 when never priced);
-  `--activate` publishes, `--update-prices` overwrites the price of existing products.
-* References not in the scraped catalog are listed (`not_found_references`) and make the job
-  `partial`; scrape them first. An image the shop cannot download is skipped (counted
-  `media_failed`, retried by the next export).
-* `shop-setup` (also run at the start of every export, idempotent): French VAT rates (20, 10,
-  5.5, 2.1 %), French snippet set on the storefront domains, the Antalis custom fields, the delivery
-  time, and 100 000 as maximum quantity of a cart line (Shopware's default 100 is too low).
-* Configuration: `options.shop_export` of the competitor YAML; environment `SHOPWARE_URL` and
-  either the administrator login (`SHOPWARE_ADMIN_USER` / `SHOPWARE_ADMIN_PASSWORD`, used by the
-  all-in-one deployment) or `SHOPWARE_CLIENT_ID`, `SHOPWARE_CLIENT_SECRET` (an integration: shop admin > Settings > System >
-  Integrations, administrator role). Without them the task is listed as unavailable.
+the references are pasted from a spreadsheet). Everything the scraper knows about each product
+goes to the Shopify store: what goes where, what the export and the store each own, and the
+setup are in [shop.md](shop.md). References not in the scraped catalog are listed
+(`not_found_references`) and make the job `partial`: scrape them first. The task
+`shop_stock_update` sends the availability answered by the Antalis API as stock ([shop.md](shop.md#stock)).
 
 ### Pricing rule and task `shop_price_update` (selling prices of the shop)
 
@@ -263,9 +233,10 @@ falls back to cost + `fallback_margin_percent`. Unknown names and syntax errors 
 (`422 invalid_pricing`).
 
 The task `shop_price_update` (Antalis, needs the shop credentials) computes the prices with the
-saved rule and sends those that changed to the products already in the shop (by batches of 100);
+saved rule and sends those that changed to the products listed in the shop (`shop_listings`);
 `shop_prices` keeps the last price sent per product. Options: `references`, `limit`, `force`
-(send unchanged prices too). Products not in the shop are counted, never created.
+(send unchanged prices too). Products not in the shop are counted, never created. Shopify keeps
+prices to the cent: see [shop.md](shop.md#prices).
 
 ### Recurring jobs (Planning page)
 
@@ -783,7 +754,7 @@ suggestions only. A match decided or recomputed while Jev was answering is left 
 
 ### Server deployment (Coolify)
 
-The whole project (scraper, console, shop) is one Coolify resource built from
+The scraper and its console are one Coolify resource built from
 `docker-compose.coolify.yml`: see [deployment.md](deployment.md). The scraper part is one
 image (`Dockerfile`) and three services:
 

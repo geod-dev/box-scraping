@@ -13,14 +13,12 @@ from competitor_catalog.api.main import create_app
 from competitor_catalog.db import repositories as repo
 from competitor_catalog.db.models import JobSchedule, Product, ProductMatch, ShopPrice, WorkerJob
 from competitor_catalog.db.session import transaction
-from competitor_catalog.services import jobs, schedules, shop_export
+from competitor_catalog.services import jobs, schedules, shop_tasks
 from competitor_catalog.services.runs import utcnow
 from competitor_catalog.settings import Settings
-from competitor_catalog.shopware import stable_id
+from tests.shop_fakes import FakeShop
 from tests.test_jobs_db import Env
 from tests.test_shop_export_db import (  # noqa: F401 - fixtures
-    CONFIG,
-    FakeShop,
     config_dir,
     product,
     run,
@@ -124,7 +122,7 @@ def test_shop_price_update_job_pushes_changed_prices_only(factory, config_dir, m
     client.put("/api/v1/pricing/settings", json={"list_discount_percent": "20"})
     shop = FakeShop()
     run(factory, competitor_id, shop, references=["A1"])  # only A1 is in the shop
-    monkeypatch.setattr(shop_export, "make_client", lambda config: shop)
+    monkeypatch.setattr(shop_tasks, "connect", lambda config: shop)
 
     env = Env(factory, config_dir)
     with transaction(factory) as s:
@@ -132,25 +130,25 @@ def test_shop_price_update_job_pushes_changed_prices_only(factory, config_dir, m
         assert jobs.allowed_tasks(s, competitor)["shop_price_update"] is None
         assert "shop_price_update" not in jobs.allowed_tasks(s, repo.get_competitor(s, "plain"))
         job = jobs.enqueue_job(s, competitor, env.configs["toy"], "shop_price_update", {})
-        assert job.estimate["products"] == 2 and job.estimate["credits"] == 0
+        assert job.estimate["products"] == 1 and job.estimate["credits"] == 0  # the products in the shop
         job_id = job.id
     assert env.run_all() == [job_id]
     job = env.job(job_id)
     assert job.status == "succeeded", job.error
     assert job.counters["prices_updated"] == 1
     assert job.counters["products_without_price"] == 1  # A2: no price at all
-    product_row = shop.table("product")[stable_id("product", "A1")]
-    assert product_row["price"][0]["net"] == pytest.approx(0.87)  # 0.90 - 3 % = 0.873, rounded
-    assert product_row["price"][0]["gross"] == pytest.approx(1.044)
+    a1 = shop.listing("A1")
+    assert a1.price.net == Decimal("0.8700")  # 0.90 - 3 % = 0.873, rounded
+    assert a1.price.gross == Decimal("1.04") and a1.cost is None  # no customer cost from the pricing API
     with transaction(factory) as s:
         sent = s.scalars(select(ShopPrice)).all()
         assert [(r.net_price, r.rule, r.job_id) for r in sent] == [(Decimal("0.8700"), "competitor", job_id)]
 
     # nothing changed: nothing sent; force: sent again
-    syncs = len(shop.syncs)
+    calls = shop.price_calls
     second = env.enqueue("shop_price_update")
     env.run_all()
-    assert env.job(second).counters["prices_unchanged"] == 1 and len(shop.syncs) == syncs
+    assert env.job(second).counters["prices_unchanged"] == 1 and shop.price_calls == calls
     preview = client.post("/api/v1/pricing/preview", json={"search": "A1"}).json()
     assert preview["items"][0]["shop_price"] == "0.8700" and preview["summary"]["changes"] == 0
     forced = env.enqueue("shop_price_update", {"force": True})
@@ -276,7 +274,7 @@ def test_worker_enqueues_due_schedules_waits_skips_and_reports_refusals(factory,
         s.get(WorkerJob, job.id).status = "cancelled"
     other = make_schedule(factory, task="shop_price_update")
     set_due(factory, other, timedelta(minutes=1))
-    monkeypatch.delenv("SHOPWARE_CLIENT_SECRET")
+    monkeypatch.delenv("SHOPIFY_ACCESS_TOKEN")
     assert schedules.run_due_schedules(factory, env.configs) == []
     refused = schedule(factory, other)
     assert refused.last_outcome == "refused" and "shop_export_not_configured" in refused.last_message

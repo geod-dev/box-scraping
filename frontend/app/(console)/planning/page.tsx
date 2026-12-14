@@ -18,7 +18,7 @@ const RANGES = {
   month: { label: "6 weeks", before: 10 * 24, after: 32 * 24 },
 } as const;
 const RANGE_KEYS = ["day", "week", "month"] as const;
-const TASKS = ["catalog_sync", "price_refresh", "api_price_refresh", "matching", "ai_review", "shop_export", "shop_price_update"] as const;
+const TASKS = ["catalog_sync", "price_refresh", "api_price_refresh", "matching", "ai_review", "shop_export", "shop_price_update", "shop_stock_update"] as const;
 
 // The timeline window around now, as API query values.
 function windowOf(range: keyof typeof RANGES): { start: string; end: string } {

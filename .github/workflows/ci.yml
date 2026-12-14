@@ -1,5 +1,5 @@
-# Checks of the monorepo: the scraper (Python, root), the console (frontend/) and the shop image
-# (shop/). Each job runs only when its part changed (or on a manual run).
+# Checks of the monorepo: the scraper (Python, root) and the console (frontend/). Each job runs
+# only when its part changed (or on a manual run).
 name: CI
 
 on:
@@ -21,7 +21,6 @@ jobs:
     outputs:
       scraper: ${{ steps.filter.outputs.scraper }}
       console: ${{ steps.filter.outputs.console }}
-      shop: ${{ steps.filter.outputs.shop }}
     steps:
       - uses: actions/checkout@v4
       - id: filter
@@ -39,9 +38,6 @@ jobs:
               - '.github/workflows/ci.yml'
             console:
               - 'frontend/**'
-              - '.github/workflows/ci.yml'
-            shop:
-              - 'shop/**'
               - '.github/workflows/ci.yml'
 
   scraper:
@@ -101,12 +97,3 @@ jobs:
       - run: npm run build
         env:
           NEXT_TELEMETRY_DISABLED: "1"
-
-  shop:
-    needs: changes
-    if: needs.changes.outputs.shop == 'true' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Docker image builds
-        run: docker build -t shop shop

@@ -97,13 +97,12 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--category", help="category id, external id or URL (whole subtree)")
     s.add_argument("--limit", type=int)
     s.add_argument("--include-missing", action="store_true", help="also products no longer seen on the site")
-    s.add_argument("--activate", action="store_true", help="make the exported products visible and buyable")
+    s.add_argument("--activate", action="store_true", help="publish the exported products that have a price")
     s.add_argument("--update-prices", action="store_true", help="also overwrite the price of products in the shop")
     s.set_defaults(func=cmd_shop_export)
 
-    s = sub.add_parser("shop-setup", help="prepare the shop for the export (French VAT and texts, custom fields)")
-    s.add_argument("--competitor", default="antalis_fr")
-    s.set_defaults(func=cmd_shop_setup)
+    s = sub.add_parser("shop-check", help="check the connection to the shop (Shopify credentials and permissions)")
+    s.set_defaults(func=cmd_shop_check)
 
     s = sub.add_parser("catalog-sync", help="OPERATION A: discover categories/products and sync details + prices")
     s.add_argument("--competitor", required=True)
@@ -347,7 +346,12 @@ def cmd_antalis_api_check(args: argparse.Namespace, settings: Any) -> int:
         ("as the task asks", creds, lines, delivery),
         ("no delivery date", creds, lines, None),
         ("delivery address = customer number", with_customer, lines, delivery or tomorrow),
-        ("empty unit, quantity 1", creds, [EnquiryLine(x.product_id, "", Decimal(1)) for x in lines], delivery),
+        (
+            f"unit {pricing.fallback_unit}, quantity 1",
+            creds,
+            [EnquiryLine(x.product_id, pricing.fallback_unit, Decimal(1)) for x in lines],
+            delivery,
+        ),
         ("unit ST, quantity 1", creds, [EnquiryLine(x.product_id, "ST", Decimal(1)) for x in lines], delivery),
     ]
     summary = []
@@ -403,12 +407,14 @@ def read_references(values: list[str], file: Path | None) -> list[str]:
 
 
 def cmd_shop_export(args: argparse.Namespace, settings: Any) -> int:
-    from competitor_catalog.services.shop_export import ShopExport, ShopExportOptions, export_config, make_client
+    from competitor_catalog.services.shop_export import ShopExport, ShopExportOptions
+    from competitor_catalog.services.shop_tasks import connect
+    from competitor_catalog.shop.config import shop_config
 
     ctx = build_context(settings, args.competitor)
-    config = export_config(ctx.config)
+    config = shop_config(ctx.config)
     if not config.enabled:
-        print(f"{args.competitor} is not exported to the shop (options.shop_export)")
+        print(f"{args.competitor} is not sold in the shop (options.shop_export)")
         return 1
     references = read_references(args.reference, args.file)
     if not references and not args.category and not args.limit:
@@ -422,19 +428,26 @@ def cmd_shop_export(args: argparse.Namespace, settings: Any) -> int:
         activate=args.activate,
         update_prices=args.update_prices,
     )
-    with make_client(config) as client:
-        result = ShopExport(ctx.factory, ctx.competitor_id, client, config).run(options)
+    with connect(config) as shop:
+        result = ShopExport(ctx.factory, ctx.competitor_id, shop, config).run(options)
     print(json.dumps({"status": result.status, "error": result.error, **result.counters}, indent=2, default=str))
     return 0 if result.status == "succeeded" else 2
 
 
-def cmd_shop_setup(args: argparse.Namespace, settings: Any) -> int:
-    from competitor_catalog.services.shop_export import ensure_shop_setup, export_config, make_client
+def cmd_shop_check(args: argparse.Namespace, settings: Any) -> int:
+    from competitor_catalog.services.shop_tasks import REFUSALS, connect
+    from competitor_catalog.shop.config import ShopConfig
+    from competitor_catalog.shop.shopify_client import ShopifyCredentials
 
-    config = export_config(load_competitor_config(settings.competitor_config_dir, args.competitor))
-    with make_client(config) as client:
-        context = ensure_shop_setup(client, config)
-    print("\n".join(f"- {c}" for c in context.changes) or "nothing to change: the shop is ready")
+    credentials = ShopifyCredentials.from_env()
+    if credentials is None:
+        print(REFUSALS["shop_export_not_configured"])
+        return 1
+    with connect(ShopConfig()) as shop:
+        store = shop.store
+    print(f"store {credentials.store}.myshopify.com, Admin API {credentials.api_version}")
+    print(f"prices {'incl.' if store.taxes_included else 'excl.'} VAT; stock at location {store.location_id}")
+    print(f"{len(store.publication_ids)} sales channel(s) where new products and collections are published")
     return 0
 
 

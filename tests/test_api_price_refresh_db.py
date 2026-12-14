@@ -46,7 +46,12 @@ def config_dir(tmp_path: Path) -> Path:
 
 
 class FakeApi:
-    """Prices the references of PRICES; unit 'BAD' -> 0005; unknown reference -> 0004."""
+    """Prices the references of PRICES, like the real API (December 2026):
+
+    * unit 'BAD' -> 0005, empty unit -> 0013, reference 'NA' -> 0016, unknown reference -> 0004;
+    * one wrong line rejects the whole enquiry: header 0001, the other lines unpriced (0000, 0);
+    * a line in unit 'PAK' rejects it without saying so: header 0001 and no line at all.
+    """
 
     def __init__(self, fail_calls: set[int] | None = None):
         self.calls: list[list[EnquiryLine]] = []
@@ -58,10 +63,16 @@ class FakeApi:
         self.requests += 1
         if len(self.calls) in self.fail_calls:
             raise AntalisApiError("timeout")
+        if any(line.order_unit == "PAK" for line in lines):
+            return EnquiryResult(currency=None, error_id="0001", lines=[])
         answers = []
         for nr, line in enumerate(lines, start=1):
             if line.order_unit == "BAD":
                 error, price = "0005", None
+            elif not line.order_unit:
+                error, price = "0013", None
+            elif line.product_id == "NA":
+                error, price = "0016", None
             elif line.order_unit == "ZERO" or line.product_id == "Z0":  # what the real API does: 0, no error
                 error, price = "0000", Decimal(0)
             elif line.product_id in PRICES:
@@ -86,6 +97,11 @@ class FakeApi:
                     error_id=error,
                 )
             )
+        if any(a.error_id != "0000" for a in answers):
+            for a in answers:
+                if a.error_id == "0000":
+                    a.unit_price = a.price_qty = a.price_unit = a.material_price = a.discount = a.available = None
+            return EnquiryResult(currency=None, error_id="0001", lines=answers)
         return EnquiryResult(currency="EUR", error_id="0000", lines=answers)
 
     def close(self):
@@ -140,26 +156,61 @@ def test_prices_in_batches_and_stores_refusals(factory, config_dir):
     api = FakeApi()
     result = run(factory, competitor_id, api)
     assert result.status == "succeeded"
-    # 4 products in batches of 2, plus one retry of A3 without unit (unknown order unit)
+    # 4 products in batches of 2, plus one retry of A3 with the fallback unit (unknown order unit)
     assert [[line.product_id for line in call] for call in api.calls] == [["A1", "A2"], ["A3", "ZZ"], ["A3"]]
     assert api.calls[0][0] == EnquiryLine("A1", "ZBX", Decimal(2))  # unit + minimum order quantity of the page
-    assert api.calls[2][0] == EnquiryLine("A3", "", Decimal(1))
+    assert api.calls[0][1] == EnquiryLine("A2", "ZBX", Decimal(1))  # no unit on the page: the fallback unit
+    assert api.calls[2][0] == EnquiryLine("A3", "ZBX", Decimal(1))
     obs = observations(factory)
     assert obs["A1"][0].unit_price == Decimal("10.5") and obs["A1"][0].currency == "EUR"
     assert obs["A1"][0].discount_percent == Decimal(5) and obs["A1"][0].error_code is None
-    assert obs["A3"][0].unit_price == Decimal(99) and obs["A3"][0].requested_unit is None
+    assert obs["A3"][0].unit_price == Decimal(99) and obs["A3"][0].requested_unit == "ZBX"
     assert obs["ZZ"][0].unit_price is None and obs["ZZ"][0].error_code == "0004"
     assert obs["ZZ"][0].error_message == "unknown product"
     assert result.counters["priced"] == 3 and result.counters["api_errors"] == 1
     assert result.counters["api_error_codes"] == {"0004": 1} and result.counters["unit_retries"] == 1
 
 
-def test_zero_price_is_no_price_and_is_asked_again_with_the_sales_unit(factory, config_dir):
+def test_enquiry_rejected_for_some_lines_is_asked_again_without_them(factory, config_dir):
+    competitor_id = setup_products(factory, config_dir, {"A1": "ST", "NA": "ST"})
+    api = FakeApi()
+    result = run(factory, competitor_id, api)
+    # NA (not available) rejects the enquiry: A1 comes back unpriced, and is asked again alone
+    assert [[line.product_id for line in call] for call in api.calls] == [["A1", "NA"], ["A1"]]
+    obs = observations(factory)
+    assert obs["A1"][0].unit_price == Decimal("10.5") and obs["A1"][0].currency == "EUR"
+    assert "first_attempt" not in obs["A1"][0].details  # not a unit retry
+    assert obs["NA"][0].error_code == "0016" and obs["NA"][0].unit_price is None
+    assert result.status == "succeeded" and result.counters["enquiries_rejected"] == 1
+    assert result.counters["priced"] == 1 and result.counters["api_error_codes"] == {"0016": 1}
+    assert "unit_retries" not in result.counters
+
+
+def test_enquiry_rejected_without_naming_its_wrong_line_is_halved(factory, config_dir):
+    competitor_id = setup_products(factory, config_dir, {"A1": "ST", "A2": "PAK"})
+    api = FakeApi()
+    result = run(factory, competitor_id, api)
+    # rejected without any line: asked in halves; A2 rejected alone is asked again in the fallback unit
+    assert [[(line.product_id, line.order_unit) for line in call] for call in api.calls] == [
+        [("A1", "ST"), ("A2", "PAK")],
+        [("A1", "ST")],
+        [("A2", "PAK")],
+        [("A2", "ZBX")],
+    ]
+    obs = observations(factory)
+    assert obs["A1"][0].unit_price == Decimal("10.5")
+    assert obs["A2"][0].unit_price == Decimal("2.25") and obs["A2"][0].requested_unit == "ZBX"
+    assert obs["A2"][0].details["first_attempt"]["error_code"] == "0001"
+    assert result.status == "succeeded" and result.counters["priced"] == 2
+    assert result.counters["enquiries_rejected"] == 1 and result.counters["unit_retries"] == 1
+
+
+def test_zero_price_is_no_price_and_is_asked_again_with_the_fallback_unit(factory, config_dir):
     competitor_id = setup_products(factory, config_dir, {"A1": "ZERO", "Z0": "ST"})
     api = FakeApi()
     result = run(factory, competitor_id, api)
-    # both answered 0 without error code: asked again with an empty unit and quantity 1
-    assert api.calls[1] == [EnquiryLine("A1", "", Decimal(1)), EnquiryLine("Z0", "", Decimal(1))]
+    # both answered 0 without error code: asked again with the fallback unit and quantity 1
+    assert api.calls[1] == [EnquiryLine("A1", "ZBX", Decimal(1)), EnquiryLine("Z0", "ZBX", Decimal(1))]
     obs = observations(factory)
     assert obs["A1"][0].unit_price == Decimal("10.5") and obs["A1"][0].error_code is None
     assert obs["A1"][0].details["first_attempt"]["error_code"] == "no_price"

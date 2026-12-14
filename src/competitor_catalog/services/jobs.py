@@ -49,7 +49,7 @@ from competitor_catalog.matching.embeddings import EmbeddingError
 from competitor_catalog.matching.service import MatchingOptions, MatchingRun, MatchingRuntime
 from competitor_catalog.services import api_price_refresh as api_pricing
 from competitor_catalog.services import pricing as pricing_service
-from competitor_catalog.services import shop_export
+from competitor_catalog.services import shop_tasks
 from competitor_catalog.services.api_price_refresh import ApiPriceRefresh, ApiPriceRefreshOptions
 from competitor_catalog.services.catalog_sync import CatalogSync, CatalogSyncOptions
 from competitor_catalog.services.estimates import Estimate, estimate_job
@@ -58,7 +58,9 @@ from competitor_catalog.services.price_refresh import PriceRefresh, PriceRefresh
 from competitor_catalog.services.runs import RunCancelled, RunInterrupted, RunObserver, RunStopped, utcnow
 from competitor_catalog.services.shop_export import ShopExport, ShopExportOptions
 from competitor_catalog.services.shop_prices import ShopPriceOptions, ShopPriceUpdate
-from competitor_catalog.shopware import ShopwareAuthError
+from competitor_catalog.services.shop_stock import ShopStockOptions, ShopStockUpdate
+from competitor_catalog.shop.config import shop_config
+from competitor_catalog.shop.model import ShopAuthError
 
 log = logging.getLogger(__name__)
 
@@ -73,8 +75,9 @@ TASKS = (
     "ai_review",
     "shop_export",
     "shop_price_update",
+    "shop_stock_update",
 )
-SHOP_TASKS = ("shop_export", "shop_price_update")
+SHOP_TASKS = ("shop_export", "shop_price_update", "shop_stock_update")
 TASK_LABELS = {
     "catalog_sync": "Catalog sync",
     "price_refresh": "Price refresh",
@@ -83,6 +86,7 @@ TASK_LABELS = {
     "ai_review": "Jev match review",
     "shop_export": "Shop export",
     "shop_price_update": "Shop price update",
+    "shop_stock_update": "Shop stock update",
 }
 STEP_LABELS = {
     "queued": "Waiting for the worker",
@@ -93,8 +97,9 @@ STEP_LABELS = {
     "refresh_prices": "Refreshing product prices",
     "fetch_api_prices": "Fetching customer prices from the pricing API",
     "ai_review": "Reviewing matches with Jev (TypeSafe)",
-    "export_products": "Exporting products to the shop (Shopware)",
+    "export_products": "Exporting products to the shop",
     "update_prices": "Computing the selling prices and sending them to the shop",
+    "update_stock": "Sending the supplier's availability to the shop as stock",
     "detect_changes": "Detecting changed products (obsolete matches)",
     "embed": "Computing embeddings (Voyage AI)",
     "match": "Scoring candidates against the reference catalog",
@@ -109,6 +114,7 @@ TASK_STEPS = {
     "ai_review": ("ai_review",),
     "shop_export": ("export_products",),
     "shop_price_update": ("update_prices",),
+    "shop_stock_update": ("update_stock",),
 }
 OPTION_CLASSES = {
     "catalog_sync": CatalogSyncOptions,
@@ -118,6 +124,7 @@ OPTION_CLASSES = {
     "ai_review": ai_review.AiReviewOptions,
     "shop_export": ShopExportOptions,
     "shop_price_update": ShopPriceOptions,
+    "shop_stock_update": ShopStockOptions,
 }
 # Default for catalog syncs started by the API: products whose details were synced less
 # than 48 h ago (e.g. by an interrupted previous run) are confirmed without being refetched.
@@ -176,6 +183,7 @@ def build_options(
     | ai_review.AiReviewOptions
     | ShopExportOptions
     | ShopPriceOptions
+    | ShopStockOptions
 ):
     cls = OPTION_CLASSES[task]
     allowed = {f.name for f in fields(cls)}
@@ -205,7 +213,7 @@ def allowed_tasks(
     for task in TASKS:
         if task == "api_price_refresh" and not api_pricing.supports_api_pricing(competitor):
             continue
-        if task in SHOP_TASKS and not shop_export.supports_shop_export(competitor):
+        if task in SHOP_TASKS and not shop_config(competitor).enabled:
             continue
         if not competitor.enabled:
             result[task] = "competitor_disabled"
@@ -215,7 +223,7 @@ def allowed_tasks(
             result[task] = code
         elif task == "ai_review" and (code := ai_review_refusal(competitor, matching)):
             result[task] = code
-        elif task in SHOP_TASKS and (code := shop_export.refusal(competitor)):
+        elif task in SHOP_TASKS and (code := shop_tasks.refusal(competitor)):
             result[task] = code
         elif busy:
             result[task] = "worker_busy"
@@ -249,8 +257,8 @@ def enqueue_job(
         raise JobRequestError(code, f"{competitor.key}: {api_pricing.REFUSALS[code]}")
     if task == "ai_review" and (code := ai_review_refusal(competitor, matching)):
         raise JobRequestError(code, f"{competitor.key}: {AI_REVIEW_REFUSALS[code]}")
-    if task in SHOP_TASKS and (code := shop_export.refusal(competitor)):
-        raise JobRequestError(code, f"{competitor.key}: {shop_export.REFUSALS[code]}")
+    if task in SHOP_TASKS and (code := shop_tasks.refusal(competitor)):
+        raise JobRequestError(code, f"{competitor.key}: {shop_tasks.REFUSALS[code]}")
     if task in ("price_refresh", "api_price_refresh") and competitor.last_full_catalog_at is None:
         raise JobRequestError(
             "catalog_required", f"{competitor.key}: a full catalog sync must succeed before a price refresh"
@@ -754,6 +762,7 @@ class JobObserver(RunObserver):
                 "ai_review": "ai_review",
                 "shop_export": "export_products",
                 "shop_price_update": "update_prices",
+                "shop_stock_update": "update_stock",
             }.get(self.task, "refresh_prices")
             info = self.steps[step]
             done_total = info["done"]
@@ -937,18 +946,16 @@ def run_job(
                 build_options(task, options)
             )
             observer.counters = {**result.counters, "api_requests": fetcher.requests}
-        elif task == "shop_export":
-            export = shop_export.export_config(config)
-            fetcher = shop_export.make_client(export)  # closed below like a fetcher
-            result = ShopExport(factory, job.competitor_id, fetcher, export, observer).run(build_options(task, options))
-            observer.counters = {**result.counters, "shop_requests": fetcher.requests}
-        elif task == "shop_price_update":
-            export = shop_export.export_config(config)
-            fetcher = shop_export.make_client(export)  # closed below like a fetcher
-            observer.progress("update_prices", 0)
-            result = ShopPriceUpdate(factory, fetcher, export, observer, job_id=job_id).run(
-                build_options(task, options)
-            )
+        elif task in SHOP_TASKS:
+            shop = shop_config(config)
+            fetcher = shop_tasks.connect(shop)  # closed below like a fetcher
+            if task == "shop_export":
+                shop_run = ShopExport(factory, job.competitor_id, fetcher, shop, observer, job_id=job_id)
+            elif task == "shop_price_update":
+                shop_run = ShopPriceUpdate(factory, fetcher, observer, job_id=job_id)
+            else:
+                shop_run = ShopStockUpdate(factory, job.competitor_id, fetcher, shop, observer)
+            result = shop_run.run(build_options(task, options))
             observer.counters = {**result.counters, "shop_requests": fetcher.requests}
         elif task == "catalog_sync":
             fetcher = fetcher_factory(config)
@@ -962,7 +969,7 @@ def run_job(
                 build_options(task, options)
             )
         status = result.status
-        if task in ("api_price_refresh", "ai_review", "shop_export", "shop_price_update"):
+        if task in ("api_price_refresh", "ai_review", *SHOP_TASKS):
             error = result.error
         elif status == "failed" and task != "matching":
             with transaction(factory) as session:
@@ -981,11 +988,11 @@ def run_job(
         status, error = "failed", f"{exc.code}: {exc.message}"
     except api_pricing.ApiPricingError as exc:
         status, error = "failed", f"{exc.code}: {exc.message}"
-    except shop_export.ShopExportError as exc:
+    except shop_tasks.ShopTaskError as exc:
         status, error = "failed", f"{exc.code}: {exc.message}"
     except pricing_service.PricingError as exc:
         status, error = "failed", f"pricing rule: {exc}"
-    except ShopwareAuthError as exc:
+    except ShopAuthError as exc:
         status, error = "failed", f"shop API: {exc}"
     except EmbeddingError as exc:  # Voyage refused (key, quota) or stayed unavailable
         status, error = "failed", f"embedding provider: {exc}"
@@ -1149,8 +1156,8 @@ def _summary(job: WorkerJob, run: ScrapeRun | None, observer: JobObserver | None
             f"{c.get('products_selected', 0)} products selected: {c.get('products_created', 0)} created and "
             f"{c.get('products_updated', 0)} updated in the shop, {c.get('products_failed', 0)} failed, "
             f"{c.get('references_not_found', 0)} references not in the scraped catalog; "
-            f"{c.get('media_uploaded', 0)} images/sheets uploaded ({c.get('media_failed', 0)} failed), "
-            f"{c.get('categories_created', 0)} categories and {c.get('properties_created', 0)} property values created"
+            f"{c.get('collections_created', 0)} collections created, {c.get('documents_linked', 0)} technical sheets"
+            f" linked ({c.get('documents_failed', 0)} could not be hosted)"
         )
     if job.task == "shop_price_update" and observer is not None and observer.counters:
         c = observer.counters
@@ -1158,6 +1165,13 @@ def _summary(job: WorkerJob, run: ScrapeRun | None, observer: JobObserver | None
             f"{c.get('products_selected', 0)} products priced: {c.get('prices_updated', 0)} prices updated in the "
             f"shop, {c.get('prices_unchanged', 0)} unchanged, {c.get('products_not_in_shop', 0)} not in the shop, "
             f"{c.get('products_without_price', 0)} without price, {c.get('prices_failed', 0)} failed"
+        )
+    if job.task == "shop_stock_update" and observer is not None and observer.counters:
+        c = observer.counters
+        parts.append(
+            f"{c.get('products_selected', 0)} listed products: {c.get('stock_updated', 0)} stocks updated in the "
+            f"shop ({c.get('out_of_stock', 0)} out of stock), {c.get('stock_unchanged', 0)} unchanged, "
+            f"{c.get('stock_unknown', 0)} without availability from the supplier, {c.get('stock_failed', 0)} failed"
         )
     if run is not None:
         parts.append(
@@ -1184,6 +1198,8 @@ def _estimate_text(estimate: Estimate) -> str:
         )
     if estimate.task == "shop_price_update":
         return f"{estimate.products} product(s) to price for the shop, ~{_duration(estimate.seconds or 0)}"
+    if estimate.task == "shop_stock_update":
+        return f"{estimate.products} listed product(s) to update, ~{_duration(estimate.seconds or 0)}"
     if estimate.task == "api_price_refresh":
         return (
             f"{estimate.products} product(s) in {estimate.requests} API enquiries, "
