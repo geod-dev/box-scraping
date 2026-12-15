@@ -631,7 +631,11 @@ products needing a human review.
    another construction ~0.87, the same product ~0.96); **lexical** = TF-IDF cosine of the words (numbers excluded,
    IDF learnt on the Antalis catalog, rescaled with ceiling 0.6); **dimensions** = measures
    with an explicit unit, from the normalized attributes first, else the title
-   (`L x l x h` box, roll width x length, flat format, thickness µm, grammage, volume):
+   (`L x l x h` box, roll width x length, flat format, thickness µm, grammage, volume, and for
+   tubes and corner protectors the length and the diameter). The title also reads rolls
+   written `50MMX100ML`, `100 m 50 cm` or `Laize 140 cm`, and tubes written `Ø60mm longueur
+   670 mm` or `330mm diam 60mm`. The format of a flat product (pouch, sachet, label) and a
+   tube length are taken from the attributes only when the title does not give them:
    a measure matches when every value is the same within `dimensions.tolerance` (0.5 %:
    rounding only, 1 mm on 230 mm) and scores 1, or 0.9 when the values only match in another
    order (215 x 305 vs 305 x 215). Any other difference is **another product** (800 x 600 x
@@ -644,13 +648,17 @@ products needing a human review.
 4. *Exclusions* (certain incompatibilities, never associated): product types known on both
    sides and not compatible (`product_types` + `compatible_types` of the config: a box is
    never a tape, a tape dispenser is not a tape...), `exclude` characteristics in conflict
-   (single vs double flute), a shared measure that differs (`dimension_mismatch`;
+   (single vs double flute; `review` ones such as the colour or paper vs plastic only block
+   the automatic association, `prefer` ones such as printed vs plain only tell two close
+   candidates apart), a shared measure that differs (`dimension_mismatch`;
    `dimensions.mismatch_policy: review` would only block the automatic association),
    products rejected by a reviewer for this product.
 5. *Score* = `100 x Σ weight x sub-score`, weights `semantic 0.50 / lexical 0.20 /
    dimensions 0.30` when the dimensions are comparable, else `0.75 / 0.25`.
 6. *Decision*: **auto_matched** when the best score is ≥ 90, at least 8 points ahead of the
-   second candidate, with no review flag (a `review` characteristic in conflict such as the
+   second candidate (or closer, when the second one disagrees with the product on a
+   characteristic where the best one agrees: a brown bag for a white one, a plain pouch for a
+   printed one, `tie_broken_by_features` reason), with no review flag (a `review` characteristic in conflict such as the
    colour, or dimensions known on one side only / not comparable). A best score ≥ 99
    (`thresholds.certain`: title and dimensions identical) is automatic even when the second
    is closer than 8 points, with a `close_runner_up` reason (`warning: true`), unless the

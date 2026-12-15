@@ -2,7 +2,8 @@
 
 Used to exclude candidates with a *certain* incompatibility (product types that are not
 compatible, ``exclude`` features) and to send ambiguous ones to human review (``review``
-features). Unknown values never exclude anything.
+features). Unknown values never exclude anything. A ``prefer`` feature (printed or not) never
+excludes nor blocks: it only tells two otherwise equal candidates apart.
 """
 
 from __future__ import annotations
@@ -110,7 +111,10 @@ def compare_features(mine: ProductFeatures, theirs: ProductFeatures, config: Mat
         a, b = mine.values.get(feature.name), theirs.values.get(feature.name)
         if not a and not b:
             continue
-        status = "unknown" if not (a and b) else "match" if a & b else "conflict"
+        if feature.policy == "prefer":  # stated on one side only is a difference too
+            status = "match" if a and b and a & b else "conflict"
+        else:
+            status = "unknown" if not (a and b) else "match" if a & b else "conflict"
         compared.append(
             {
                 "key": feature.name,
@@ -120,7 +124,7 @@ def compare_features(mine: ProductFeatures, theirs: ProductFeatures, config: Mat
                 "policy": feature.policy,
             }
         )
-        if status != "conflict":
+        if status != "conflict" or feature.policy == "prefer":
             continue
         entry = {
             "code": "feature_conflict",

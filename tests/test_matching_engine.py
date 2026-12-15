@@ -56,6 +56,7 @@ def test_shipped_config_is_valid_and_hash_tracks_changes():
         {"thresholds": {"auto_match": 70, "review": 80}},
         {"thresholds": {"auto_match": 90, "certain": 85, "review": 75}},
         {"dimensions": {"tolerance": 0.005, "mismatch_policy": "maybe"}},
+        {"dimensions": {"tolerance": 0.005, "mismatch_policy": "prefer"}},  # a policy of characteristics only
         {"features": {"color": {"policy": "maybe", "values": {"a": ["b"]}}}},
         {"compatible_types": [["box", "spaceship"]]},
     ],
@@ -128,10 +129,60 @@ def test_tokens_drop_numbers_stopwords_and_plurals():
         ("Sac poubelle 100 L", {"volume_l": (100.0,)}),
         ("Socle banc L. 600 mm", {}),
         ("Caisse 300 x 200 x 150", {}),  # no unit: not reliable
+        # rolls written another way
+        ("ADHESIF PVC BLANC 50MMX100ML", {"width_mm": (50.0,), "length_m": (100.0,)}),
+        (
+            "Adhésif 3M Hot Melt 100 m 48 mm Havane 28 microns",
+            {"width_mm": (48.0,), "length_m": (100.0,), "thickness_um": (28.0,)},
+        ),
+        ("Film bulle 100% recyclé 100 m 50 cm", {"width_mm": (500.0,), "length_m": (100.0,)}),
+        ("Carton ondulé simple face 350 g/m² - Laize 140 cm", {"width_mm": (1400.0,), "grammage_g_m2": (350.0,)}),
+        # tubes and corner protectors
+        ("Tube carton rond Ø60mm longueur 670 mm", {"length_mm": (670.0,), "diameter_mm": (60.0,)}),
+        ("Tube en carton rond 330mm diam 60mm", {"length_mm": (330.0,), "diameter_mm": (60.0,)}),
+        ("Tube carton rond - Longueur totale 680 mm", {"length_mm": (680.0,)}),
+        ("Cornière carton - dimension ailes 35-35 mm longueur 1000 mm", {"length_mm": (1000.0,)}),
+        # what was read before is kept; a volume in ml or a length in metres is not a measure here
+        ("Ruban 50 mm x 66 m Laize 140 cm", {"width_mm": (50.0,), "length_m": (66.0,)}),
+        ("Flacon 50 x 100 ml", {}),
+        ("Lien plastifié - longueur 5 m", {}),
     ],
 )
 def test_parse_title(title, expected):
     assert parse_title(title) == expected
+
+
+def test_attributes_only_fill_what_the_title_does_not_say():
+    pouch = {"width_mm": 70, "height_mm": 100}
+    assert extract_profile("Sachet déshydratant", pouch).values == {"flat_mm": (100.0, 70.0)}  # longest first
+    assert extract_profile("Sachet", {"length_mm": 162, "width_mm": 120}).sources == {"flat_mm": "attributes"}
+    assert extract_profile("Sachet", {"inner_length_mm": 160, "inner_width_mm": 118}).values["flat_mm"] == (160, 118)
+    # the title keeps priority, in its own order: it is read as before
+    titled = extract_profile("Pochette 162 x 120 mm", {"width_mm": 162, "height_mm": 120})
+    assert titled.values == {"flat_mm": (162.0, 120.0)} and titled.sources == {"flat_mm": "title"}
+    # boxes and rolls keep their own measures: no flat format next to them
+    box = extract_profile("Caisse", {"length_mm": 400, "width_mm": 300, "height_mm": 200})
+    assert set(box.values) == {"box_mm"}
+    roll = extract_profile("Ruban", {"width_mm": 50, "roll_length_m": 66})
+    assert set(roll.values) == {"width_mm", "length_m"}
+    assert extract_profile("Ruban 50 mm x 66 m", {"width_mm": 50, "height_mm": 10}).values.keys() == {
+        "width_mm",
+        "length_m",
+    }
+    assert extract_profile("Étiquette", {"width_mm": 50}).values == {}  # one side is not a format
+    tube = extract_profile("Tube carton rond", {"length_mm": 670, "thickness_mm": 2, "diameter_mm": 60})
+    assert tube.values == {"thickness_um": (2000.0,), "diameter_mm": (60.0,), "length_mm": (670.0,)}
+
+
+def test_tubes_of_another_length_or_diameter_are_not_comparable_products():
+    references = [
+        extract_profile("Tube carton rond Ø60mm longueur 635 mm", None),
+        extract_profile("Tube carton rond Ø60mm longueur 670 mm", None),
+        extract_profile("Tube carton rond Ø40mm longueur 670 mm", None),
+    ]
+    index = DimensionIndex(references, CONFIG.dimension_tolerance)
+    scores = index.score(extract_profile("Tube en carton rond 670mm diam 60mm", None))
+    assert list(scores.total) == [0, 1, 0]
 
 
 def test_profile_prefers_inner_dimensions_then_title_then_outer():
@@ -189,12 +240,16 @@ def test_a_box_with_close_but_different_dimensions_is_another_product():
     assert not other.excluded and other.review_flags[-1]["code"] == "dimension_mismatch"
 
 
-def _decide(scores):
+def _decide(scores, conflicts=()):
+    """``conflicts``: per candidate, the characteristics (key, policy) in conflict with the product."""
     engine, _ = _engine()
-    candidates = [
-        Candidate(i, score, 1.0, 1.0, 1.0, False, [], [], {"semantic": {"cosine": 0.9}, "lexical": {"cosine": 0.9}})
-        for i, score in enumerate(scores, 1)
-    ]
+    candidates = []
+    for i, score in enumerate(scores, 1):
+        found = conflicts[i - 1] if i <= len(conflicts) else ()
+        features = [{"key": k, "status": "conflict", "policy": policy} for k, policy in found]
+        flags = [{"code": "feature_conflict", "message": k} for k, policy in found if policy == "review"]
+        details = {"semantic": {"cosine": 0.9}, "lexical": {"cosine": 0.9}, "features": features}
+        candidates.append(Candidate(i, score, 1.0, 1.0, 1.0, False, [], flags, details))
     return engine._decide(candidates)
 
 
@@ -207,6 +262,67 @@ def test_identical_candidate_is_automatic_even_with_a_close_second():
     tie = _decide([100, 99.5])  # two identical candidates: nothing tells them apart
     assert tie.status == "needs_review"
     assert "nothing tells them apart" in next(r for r in tie.reasons if r["code"] == "ambiguous_gap")["message"]
+
+
+def test_a_close_second_that_disagrees_on_a_characteristic_does_not_make_the_match_ambiguous():
+    color = ("color", "review")
+    printing = ("printing", "prefer")
+    outcome = _decide([100, 100], [(), (color,)])  # best: no conflict, second: another colour
+    assert outcome.status == "auto_matched" and outcome.best.product_id == 1
+    reason = next(r for r in outcome.reasons if r["code"] == "tie_broken_by_features")
+    assert "color" in reason["message"] and not any(r["code"] == "ambiguous_gap" for r in outcome.reasons)
+    assert _decide([92, 88], [(), (printing,)]).status == "auto_matched"  # a printed pouch, a plain one
+    assert _decide([100, 99.5], [(), (color,)]).status == "auto_matched"
+    # no real difference between them: still a human decision
+    assert _decide([100, 100], [(color,), (color,)]).status == "needs_review"
+    assert _decide([100, 100], [(), ()]).status == "needs_review"
+    ranked = _decide([100, 100], [(color,), ()])  # the candidate in conflict is ranked second
+    assert ranked.best.product_id == 2 and ranked.status == "auto_matched"
+    # the best one still carries its own blockers
+    assert _decide([95, 91], [(color,), (color, printing)]).status == "needs_review"
+    # a gap that is wide enough is not touched
+    clear = _decide([95, 80], [(), (color,)])
+    assert clear.status == "auto_matched" and not any(r["code"] == "tie_broken_by_features" for r in clear.reasons)
+
+
+def test_ties_go_to_the_candidate_that_agrees_with_the_product_on_printing():
+    engine, _ = _engine()
+    product = extract_features("Pochette porte-documents imprimée en papier - 162 x 120 mm", None, None, None, CONFIG)
+    printed = extract_features("Pochette porte-document en papier imprimée 162 x 120 mm", None, None, None, CONFIG)
+    plain = extract_features("Pochette porte-document en papier 162 x 120 mm", None, None, None, CONFIG)
+    assert printed.values["printing"] == {"printed"} and "printing" not in plain.values
+    kept = compare_features(product, plain, CONFIG)
+    assert not kept.exclusions and not kept.review_flags  # a preference never blocks anything
+    assert [(c["key"], c["status"], c["policy"]) for c in kept.compared if c["key"] == "printing"] == [
+        ("printing", "conflict", "prefer")
+    ]
+    assert [c["status"] for c in compare_features(product, printed, CONFIG).compared if c["key"] == "printing"] == [
+        "match"
+    ]
+    assert not [
+        c for c in compare_features(plain, plain, CONFIG).compared if c["key"] == "printing"
+    ]  # nothing to compare
+
+
+def test_paper_and_plastic_are_not_the_same_material():
+    foam = extract_features(
+        "Sachet mousse à fermeture adhésive - 150 x 200 mm", None, None, {"material": "PEBD + PEHD"}, CONFIG
+    )
+    glassine = extract_features(
+        "Sachet papier cristal à fermeture adhésive 150 x 200 mm", None, None, {"material": "Glassine"}, CONFIG
+    )
+    assert foam.values["material"] == {"plastic"} and glassine.values["material"] == {"paper"}
+    assert [f["field"] for f in compare_features(foam, glassine, CONFIG).review_flags] == ["material"]
+    # "papier bulles" names a plastic film: the word alone says nothing about the material
+    bubble = extract_features("Papier bulles 100 m x 50 cm", None, None, None, CONFIG)
+    film = extract_features("Film bulles 30% recyclé 500 mm x 100 m", "polyéthylène", None, None, CONFIG)
+    assert "material" not in bubble.values
+    assert not compare_features(bubble, film, CONFIG).review_flags
+    mixed = extract_features("Pochette kraft avec fenêtre plastique", None, None, None, CONFIG)
+    assert (
+        not compare_features(mixed, foam, CONFIG).review_flags
+        and not compare_features(mixed, glassine, CONFIG).review_flags
+    )
 
 
 # --------------------------------------------------------------------------- features

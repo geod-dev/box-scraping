@@ -335,6 +335,14 @@ class MatchEngine:
                         warning=True,
                     )
                 )
+            elif gap is not None and gap < cfg.min_gap and (fields := _extra_conflicts(best, second)):
+                reasons.append(
+                    _reason(
+                        "tie_broken_by_features",
+                        f"second candidate only {gap:g} points behind but it differs on "
+                        f"{', '.join(fields)} where the best one does not",
+                    )
+                )
             elif gap is not None and gap < cfg.min_gap:
                 blockers.append(
                     _reason(
@@ -381,9 +389,36 @@ def _round(value: float | None, digits: int = 4) -> float | None:
     return round(value, digits) if value is not None else None
 
 
+def _conflicts(c: Candidate, *, policy: str | None = None) -> list[str]:
+    """Characteristics (config ``features``) stated on the product and on this candidate that do
+    not agree; ``policy`` restricts them to one policy."""
+    return [
+        f["key"]
+        for f in c.details["features"]
+        if f["status"] == "conflict" and f.get("policy") and (policy is None or f["policy"] == policy)
+    ]
+
+
+def _extra_conflicts(best: Candidate, second: Candidate) -> list[str]:
+    """What tells the second candidate apart from the best one: characteristics on which only the
+    second disagrees with the product (a brown bag for a white one, a plain pouch for a printed one).
+    Empty when the best one is not clearly closer."""
+    if len(_conflicts(second)) <= len(_conflicts(best)):
+        return []
+    return [key for key in _conflicts(second) if key not in _conflicts(best)]
+
+
 def _rank_key(c: Candidate) -> tuple:
     """Score first. Ties (sub-scores saturated at their ceiling, e.g. two titles that only
-    differ by a color) go to the candidate without review flags, then to the closest raw
+    differ by a color) go to the candidate without review flags, then the one that agrees with
+    the product on the ``prefer`` characteristics (printed or not), then to the closest raw
     cosines, so a "blanc" tape does not rank the brown one first by product id."""
     semantic = c.details["semantic"]["cosine"]
-    return (-c.score, len(c.review_flags), -(semantic or 0.0), -c.details["lexical"]["cosine"], c.product_id)
+    return (
+        -c.score,
+        len(c.review_flags),
+        len(_conflicts(c, policy="prefer")),
+        -(semantic or 0.0),
+        -c.details["lexical"]["cosine"],
+        c.product_id,
+    )

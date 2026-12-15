@@ -108,7 +108,10 @@ compatible_types:
 # can carry several values (e.g. "blanc ou brun"); two products conflict on a feature when both
 # have values and none is shared.
 #   policy exclude: a conflict is a certain incompatibility (the candidate is excluded);
-#   policy review:  a conflict blocks the automatic association (human review), score unchanged.
+#   policy review:  a conflict blocks the automatic association (human review), score unchanged;
+#   policy prefer:  never excludes nor blocks. It only tells two close candidates apart (the one
+#                   that agrees with the product wins), and a characteristic stated on one side
+#                   only counts as a difference (a printed pouch vs a plain one).
 features:
   flute_wall:
     policy: exclude
@@ -128,6 +131,17 @@ features:
       red: [rouge]
       green: [vert, verte]
       yellow: [jaune]
+  printing:
+    policy: prefer
+    values:
+      printed: [imprime, imprimee, imprimes, imprimees]
+  # Paper or plastic, only from words that say it ("papier bulles" is the trade name of a plastic
+  # film, so the bare word "papier" is not one). A product that cites both never conflicts.
+  material:
+    policy: review
+    values:
+      paper: [kraft, glassine, carton, "papier cristal", "papier gaufre"]
+      plastic: [plastique, polyethylene, polypropylene, polystyrene, polyester, polyolefine, pebd, pehd, pe, pp, pvc, pet]
   tape_material:
     policy: review
     types: [tape]           # only read on products of these types

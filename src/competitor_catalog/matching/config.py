@@ -14,8 +14,9 @@ from competitor_catalog.core.normalize import fold
 
 # Bump when the scoring code changes in a way that changes results: the next incremental run
 # then recomputes every engine result (human decisions are kept).
-ENGINE_VERSION = "3"
-FEATURE_POLICIES = ("exclude", "review")
+ENGINE_VERSION = "4"
+DIMENSION_POLICIES = ("exclude", "review")
+FEATURE_POLICIES = (*DIMENSION_POLICIES, "prefer")
 
 
 class MatchingConfigError(ValueError):
@@ -46,7 +47,7 @@ class EmbeddingSettings:
 @dataclass(frozen=True)
 class Feature:
     name: str
-    policy: str  # exclude | review
+    policy: str  # exclude | review | prefer
     values: dict[str, tuple[str, ...]]  # value -> folded keywords
     types: frozenset[str] | None = None  # only read on products of these types
 
@@ -204,8 +205,8 @@ def parse_matching_config(data: dict[str, Any]) -> MatchingConfig:
         raise MatchingConfigError("normalization: floor must be lower than ceiling")
     if not 0 <= config.dimension_tolerance < 1:
         raise MatchingConfigError("dimensions.tolerance must be between 0 and 1")
-    if config.dimension_mismatch_policy not in FEATURE_POLICIES:
-        raise MatchingConfigError(f"dimensions.mismatch_policy must be one of {FEATURE_POLICIES}")
+    if config.dimension_mismatch_policy not in DIMENSION_POLICIES:
+        raise MatchingConfigError(f"dimensions.mismatch_policy must be one of {DIMENSION_POLICIES}")
     if not 0 <= config.review_threshold <= config.auto_match_threshold <= config.certain_threshold <= 100:
         raise MatchingConfigError("thresholds: expected 0 <= review <= auto_match <= certain <= 100")
     return config

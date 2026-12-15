@@ -888,7 +888,8 @@ class ProductBriefOut(BaseModel):
 
 class ReasonOut(BaseModel):
     code: str = Field(
-        description="score_above_auto, clear_gap, single_candidate, close_runner_up, ambiguous_gap, review_band, "
+        description="score_above_auto, clear_gap, single_candidate, close_runner_up, ambiguous_gap, "
+        "tie_broken_by_features, review_band, "
         "score_below_review, no_compatible_candidate, feature_conflict, dimension_mismatch, "
         "dimensions_not_comparable, previously_validated, previous_association_changed"
     )
@@ -965,7 +966,7 @@ class FeatureOut(BaseModel):
     competitor: Any
     reference: Any
     status: Literal["match", "conflict", "unknown"]
-    policy: Literal["exclude", "review"] | None = None
+    policy: Literal["exclude", "review", "prefer"] | None = None
 
 
 class DifferenceOut(BaseModel):

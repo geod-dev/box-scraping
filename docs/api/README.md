@@ -478,7 +478,8 @@ never as "93 % sure". `decision_reasons[]` (`code` + `message`, `warning: true` 
 that did not block the status but deserves a look) explains the status:
 `score_above_auto`, `clear_gap`, `single_candidate`, `close_runner_up` (warning: identical
 candidate, score ≥ 99, associated automatically although the second one is close),
-`ambiguous_gap`, `review_band`, `score_below_review`, `no_compatible_candidate`,
+`ambiguous_gap`, `tie_broken_by_features` (the second candidate is close but differs on a
+characteristic where the best one agrees with the product), `review_band`, `score_below_review`, `no_compatible_candidate`,
 `feature_conflict`, `dimension_mismatch`, `dimensions_not_comparable`,
 `previously_validated`, `previous_association_changed`. A candidate whose dimensions differ
 (beyond rounding) is another product: it is excluded with a `dimension_mismatch` exclusion.

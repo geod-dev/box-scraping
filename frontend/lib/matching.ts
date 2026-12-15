@@ -50,6 +50,7 @@ export const DECISION_REASON_LABELS: Record<string, string> = {
   clear_gap: "Clearly ahead of the 2nd candidate",
   single_candidate: "Only one candidate",
   ambiguous_gap: "Too close to the 2nd candidate",
+  tie_broken_by_features: "Told apart from the 2nd candidate by its characteristics",
   review_band: "Score in the review band",
   score_below_review: "Score below the review threshold",
   no_compatible_candidate: "No compatible candidate",

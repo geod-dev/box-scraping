@@ -106,7 +106,7 @@ function engineChecks(c: Candidate): Check[] {
       reference: formatValue(f.reference),
       status:
         f.status === "match" ? "match" : f.status === "unknown" ? "unknown" : f.policy === "exclude" || blockingFields.has(f.key) ? "blocking" : "conflict",
-      note: f.status === "conflict" && f.policy ? (f.policy === "exclude" ? "excludes the candidate" : "needs a review") : undefined,
+      note: f.status === "conflict" && f.policy ? (f.policy === "exclude" ? "excludes the candidate" : f.policy === "prefer" ? "only tells close candidates apart" : "needs a review") : undefined,
     });
   }
   for (const d of c.differences) {

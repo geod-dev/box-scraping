@@ -9749,7 +9749,8 @@
                 "type": "string",
                 "enum": [
                   "exclude",
-                  "review"
+                  "review",
+                  "prefer"
                 ]
               },
               {
@@ -14881,7 +14882,7 @@
           "code": {
             "type": "string",
             "title": "Code",
-            "description": "score_above_auto, clear_gap, single_candidate, close_runner_up, ambiguous_gap, review_band, score_below_review, no_compatible_candidate, feature_conflict, dimension_mismatch, dimensions_not_comparable, previously_validated, previous_association_changed"
+            "description": "score_above_auto, clear_gap, single_candidate, close_runner_up, ambiguous_gap, tie_broken_by_features, review_band, score_below_review, no_compatible_candidate, feature_conflict, dimension_mismatch, dimensions_not_comparable, previously_validated, previous_association_changed"
           },
           "message": {
             "type": "string",

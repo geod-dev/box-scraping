@@ -574,7 +574,7 @@ export type Feature = {
   competitor: unknown;
   reference: unknown;
   status: "match" | "conflict" | "unknown";
-  policy?: "exclude" | "review" | null;
+  policy?: "exclude" | "review" | "prefer" | null;
 };
 
 export type Difference = {

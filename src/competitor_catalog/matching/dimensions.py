@@ -1,8 +1,9 @@
 """Comparable dimensions of a product, read from its normalized attributes and its title.
 
-A profile holds canonical measures (``box_mm`` = L x l x h, ``width_mm`` + ``length_m`` of a
-roll...). Only values with an explicit unit are kept, so every measure is reliable; two
-products are *comparable* when they share at least one measure.
+A profile holds canonical measures (``box_mm`` = L x l x h, ``flat_mm`` = L x l of a flat
+product, ``width_mm`` + ``length_m`` of a roll, ``length_mm`` and ``diameter_mm`` of a tube...).
+Only values with an explicit unit are kept, so every measure is reliable; two products are
+*comparable* when they share at least one measure.
 
 A shared measure matches when every value has a relative difference ``|a - b| / max(a, b)``
 within ``tolerance`` (rounding only): it scores 1, or 0.9 when the values only match in another
@@ -27,6 +28,8 @@ MEASURES: dict[str, tuple[str, str, int]] = {
     "flat_mm": ("Format", "mm", 2),
     "width_mm": ("Largeur", "mm", 1),
     "length_m": ("Longueur", "m", 1),
+    "length_mm": ("Longueur", "mm", 1),
+    "diameter_mm": ("Diamètre", "mm", 1),
     "thickness_um": ("Épaisseur", "µm", 1),
     "grammage_g_m2": ("Grammage", "g/m²", 1),
     "volume_l": ("Volume", "L", 1),
@@ -43,6 +46,16 @@ _PAIR = re.compile(rf"{_NUM}\s*{_UNIT}?{_X}{_NUM}\s*{_UNIT}(?![a-z0-9])")
 _THICKNESS = re.compile(rf"{_NUM}\s*(?:[µμ]m?|um|microns?)(?![a-z0-9])")
 _GRAMMAGE = re.compile(rf"{_NUM}\s*g\s*/\s*m2(?![0-9])")
 _VOLUME = re.compile(rf"{_NUM}\s*(?:l|litres?|liters?)(?![a-z0-9])")
+# Written forms of the other measures. Each one is only tried when the generic patterns above
+# found nothing for the same measure, so what was read before is read the same way.
+_ROLL_LINEAR_METRES = re.compile(rf"{_NUM}\s*(mm|cm)\s*x\s*{_NUM}\s*ml(?![a-z0-9])")  # "50MMX100ML"
+_ROLL_LENGTH_FIRST = re.compile(rf"(?<![a-z0-9]){_NUM}\s*m\s+{_NUM}\s*(mm|cm)(?![a-z0-9])")  # "100 m 50 cm"
+_LAIZE = re.compile(rf"laize\s*[.:=]?\s*{_NUM}\s*(mm|cm)(?![a-z0-9])")  # width of a roll or a sheet
+_LENGTH = re.compile(rf"longueur(?:\s+totale)?\s*[.:=]?\s*{_NUM}\s*(mm|cm)(?![a-z0-9])")
+_DIAMETER = re.compile(rf"(?:ø|⌀|diam(?:etre|\.)?)\s*[.:=]?\s*{_NUM}\s*(mm|cm)(?![a-z0-9])")
+_LENGTH_THEN_DIAMETER = re.compile(  # "330mm diam 60mm"
+    rf"{_NUM}\s*(mm|cm)\s*diam(?:etre|\.)?\s*{_NUM}\s*(mm|cm)(?![a-z0-9])"
+)
 _TO_MM = {"mm": 1.0, "cm": 10.0, "m": 1000.0}
 
 
@@ -100,13 +113,47 @@ def parse_title(title: str) -> dict[str, tuple[float, ...]]:
         match = regex.search(text)
         if match and _num(match.group(1)):
             found[key] = (_num(match.group(1)),)
+    _parse_other_forms(text, found)
     return found
+
+
+def _parse_other_forms(text: str, found: dict[str, tuple[float, ...]]) -> None:
+    """Rolls written "50MMX100ML" or "100 m 50 cm", "Laize 140 cm", tubes "Ø60mm longueur 670 mm" or
+    "330mm diam 60mm". Never replaces a measure already read."""
+
+    def put(key: str, number: str, unit: str) -> None:
+        value = _num(number)
+        if value and key not in found:
+            found[key] = (round(value * _TO_MM[unit], 3),)
+
+    if "width_mm" not in found:
+        if match := _ROLL_LINEAR_METRES.search(text):
+            width, unit, length = match.groups()
+            if _num(width) and _num(length):
+                put("width_mm", width, unit)
+                found["length_m"] = (_num(length),)
+        elif match := _ROLL_LENGTH_FIRST.search(text):
+            length, width, unit = match.groups()
+            if _num(width) and _num(length):
+                put("width_mm", width, unit)
+                found["length_m"] = (_num(length),)
+        elif match := _LAIZE.search(text):
+            put("width_mm", *match.groups())
+    if match := _LENGTH_THEN_DIAMETER.search(text):
+        length, length_unit, diameter, diameter_unit = match.groups()
+        put("length_mm", length, length_unit)
+        put("diameter_mm", diameter, diameter_unit)
+    if match := _LENGTH.search(text):
+        put("length_mm", *match.groups())
+    if match := _DIAMETER.search(text):
+        put("diameter_mm", *match.groups())
 
 
 def extract_profile(title: str | None, normalized_attributes: dict[str, Any] | None) -> DimensionProfile:
     """Normalized attributes first (structured data), then the title. Box dimensions: inner
     dimensions, else the title (which shows the inner dimensions on the sites seen so far),
-    else length/width/height."""
+    else length/width/height. The format of a flat product and the length of a tube are only
+    taken from the attributes when the title does not give them."""
     attrs = normalized_attributes or {}
     values: dict[str, tuple[float, ...]] = {}
     sources: dict[str, str] = {}
@@ -130,12 +177,31 @@ def extract_profile(title: str | None, normalized_attributes: dict[str, Any] | N
     grammage = _attr(attrs, "grammage_g_m2")
     if grammage:
         put("grammage_g_m2", (grammage,), "attributes")
+    diameter = _attr(attrs, "diameter_mm")
+    if diameter:
+        put("diameter_mm", (diameter,), "attributes")
     for key, value in parse_title(title or "").items():
         put(key, value, "title")
     outer = [_attr(attrs, k) for k in ("length_mm", "width_mm", "height_mm")]
     if all(outer):
         put("box_mm", tuple(outer), "attributes")
+    # Fallbacks for what the title does not say: a flat product (pouch, sachet, label) is two
+    # measures without a roll, a tube or a corner protector has a length. The side called "width"
+    # is not the same one on every site, so the pair is read longest first.
+    if not {"box_mm", "flat_mm", "width_mm"} & values.keys() and (pair := _flat_pair(attrs)):
+        put("flat_mm", pair, "attributes")
+    length = _attr(attrs, "length_mm")
+    if length and not _attr(attrs, "width_mm") and not _attr(attrs, "height_mm"):
+        put("length_mm", (length,), "attributes")
     return DimensionProfile(values, sources)
+
+
+def _flat_pair(attrs: dict[str, Any]) -> tuple[float, float] | None:
+    for first, second in (("inner_length_mm", "inner_width_mm"), ("length_mm", "width_mm"), ("width_mm", "height_mm")):
+        a, b = _attr(attrs, first), _attr(attrs, second)
+        if a and b:
+            return (max(a, b), min(a, b))
+    return None
 
 
 def measure_scores(rel_diff: np.ndarray, tolerance: float) -> np.ndarray:
