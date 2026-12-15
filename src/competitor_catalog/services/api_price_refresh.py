@@ -30,7 +30,7 @@ from typing import Any
 
 from sqlalchemy import Select, exists, func, select
 from sqlalchemy.dialects.postgresql import distinct_on
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session, aliased, sessionmaker
 
 from competitor_catalog.antalis_api import (
     ILLEGAL_QUANTITY,
@@ -153,6 +153,10 @@ class ApiPriceRefreshOptions:
     references: list[str] = field(default_factory=list)
     skip_fresh_hours: float | None = None  # skip products priced by the API less than N hours ago
     include_missing: bool = False
+    # False: leave out the products whose latest API answer was an error or had no price (they
+    # make the API reject whole enquiries, which are then asked again in pieces). Products never
+    # asked before are always included.
+    include_failed: bool = True
     limit: int | None = None
 
 
@@ -162,6 +166,28 @@ class ApiPriceRefreshResult:
     counters: dict[str, Any]
     product_ids: list[int]
     error: str | None = None
+
+
+def has_api_price():
+    """Condition: the pricing API gave a price for the product at least once (what the shop and the
+    pricing need: only the customer prices can be ordered, never the web prices)."""
+    return exists().where(
+        ApiPriceObservation.product_id == Product.id,
+        ApiPriceObservation.error_code.is_(None),
+        ApiPriceObservation.line_amount > 0,
+        ApiPriceObservation.requested_quantity > 0,
+    )
+
+
+def _last_answer_failed():
+    """Condition: the latest API observation of the product holds an error code."""
+    last = aliased(ApiPriceObservation)
+    later = aliased(ApiPriceObservation)
+    newer = exists().where(
+        later.product_id == last.product_id,
+        (later.observed_at > last.observed_at) | ((later.observed_at == last.observed_at) & (later.id > last.id)),
+    )
+    return exists().where(last.product_id == Product.id, last.error_code.is_not(None), ~newer)
 
 
 def select_products_stmt(
@@ -185,6 +211,8 @@ def select_products_stmt(
             ApiPriceObservation.error_code.is_(None),
         )
         stmt = stmt.where(~fresh)
+    if not options.include_failed:
+        stmt = stmt.where(~_last_answer_failed())
     stmt = stmt.order_by(Product.id)
     if options.limit:
         stmt = stmt.limit(options.limit)

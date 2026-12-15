@@ -69,18 +69,18 @@ def test_unknown_variables_are_refused():
 
 
 def test_formula_mode_prices_and_explains():
-    settings = PricingSettings(mode="formula", formula="cenpac * 0.95", list_discount_percent=D("30"))
-    q = quote(inputs(10, [offer("cenpac", 9), offer("carton", 8.5)]), settings, NOW)
+    settings = PricingSettings(mode="formula", formula="cenpac * 0.95")
+    q = quote(inputs(10, [offer("cenpac", 9), offer("carton", 8.5)], cost=7), settings, NOW)
     assert q.rule == "formula"
     assert q.price == D("8.5500")
     assert q.explanation == "formula = 8.55 (with cenpac 9)"
 
 
 def test_formula_mode_keeps_the_margin_limits_and_falls_back():
-    settings = PricingSettings(mode="formula", formula="cheapest * 0.5", list_discount_percent=D("30"))
-    q = quote(inputs(10, [offer("cenpac", 9)]), settings, NOW)
+    settings = PricingSettings(mode="formula", formula="cheapest * 0.5")
+    q = quote(inputs(10, [offer("cenpac", 9)], cost=7), settings, NOW)
     assert q.rule == "min_margin" and q.price == D("7.7000")  # cost 7 + 10 %
-    q = quote(inputs(10, []), settings, NOW)  # no competitor: the formula gives nothing
+    q = quote(inputs(10, [], cost=7), settings, NOW)  # no competitor: the formula gives nothing
     assert q.rule == "fallback" and q.price == D("8.7500")
     assert q.explanation.startswith("the formula gives no price")
 
@@ -91,6 +91,6 @@ def test_formula_is_validated_only_in_formula_mode():
         PricingSettings(mode="formula", formula="cost **")
     with pytest.raises(PricingError, match="mode"):
         PricingSettings(mode="magic")
-    settings = PricingSettings(mode="formula", formula="offers > 0", list_discount_percent=D("30"))
+    settings = PricingSettings(mode="formula", formula="offers > 0")
     with pytest.raises(PricingError, match="true/false"):
-        quote(inputs(10, [offer("cenpac", 9)]), settings, NOW)
+        quote(inputs(10, [offer("cenpac", 9)], cost=7), settings, NOW)

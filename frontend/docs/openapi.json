@@ -7600,6 +7600,12 @@
             "description": "also price products flagged missing",
             "default": false
           },
+          "include_failed": {
+            "type": "boolean",
+            "title": "Include Failed",
+            "description": "false: leave out the products whose latest API answer was an error or had no price (products never priced are kept)",
+            "default": true
+          },
           "limit": {
             "anyOf": [
               {
@@ -12582,10 +12588,7 @@
             "anyOf": [
               {
                 "type": "string",
-                "enum": [
-                  "api",
-                  "list"
-                ]
+                "const": "api"
               },
               {
                 "type": "null"
@@ -13188,27 +13191,6 @@
             "description": "competitor prices of unknown tax mode include VAT",
             "default": false
           },
-          "use_api_cost": {
-            "type": "boolean",
-            "title": "Use Api Cost",
-            "description": "cost = Antalis customer price (pricing API) when available",
-            "default": true
-          },
-          "list_discount_percent": {
-            "anyOf": [
-              {
-                "type": "number",
-                "exclusiveMaximum": 100.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "title": "List Discount Percent",
-            "description": "cost = Antalis list price minus this, without API price",
-            "default": "0"
-          },
           "min_margin_percent": {
             "anyOf": [
               {
@@ -13363,18 +13345,6 @@
             "title": "Unknown Tax Is Incl",
             "description": "competitor prices of unknown tax mode include VAT",
             "default": false
-          },
-          "use_api_cost": {
-            "type": "boolean",
-            "title": "Use Api Cost",
-            "description": "cost = Antalis customer price (pricing API) when available",
-            "default": true
-          },
-          "list_discount_percent": {
-            "type": "string",
-            "title": "List Discount Percent",
-            "description": "cost = Antalis list price minus this, without API price",
-            "default": "0"
           },
           "min_margin_percent": {
             "type": "string",
@@ -13551,27 +13521,6 @@
             "title": "Unknown Tax Is Incl",
             "description": "competitor prices of unknown tax mode include VAT",
             "default": false
-          },
-          "use_api_cost": {
-            "type": "boolean",
-            "title": "Use Api Cost",
-            "description": "cost = Antalis customer price (pricing API) when available",
-            "default": true
-          },
-          "list_discount_percent": {
-            "anyOf": [
-              {
-                "type": "number",
-                "exclusiveMaximum": 100.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "title": "List Discount Percent",
-            "description": "cost = Antalis list price minus this, without API price",
-            "default": "0"
           },
           "min_margin_percent": {
             "anyOf": [

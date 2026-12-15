@@ -15,6 +15,7 @@ export type TaskOptions = {
   skipFreshHours?: number;
   updateDetails?: boolean;
   includeMissing?: boolean;
+  includeFailed?: boolean; // API prices: false leaves out the products whose last API answer failed
   limit?: number;
   // Jev review of the matches waiting for a human.
   productIds?: number[];

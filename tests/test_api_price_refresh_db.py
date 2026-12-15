@@ -240,6 +240,26 @@ def test_failed_enquiry_makes_a_partial_run_and_selection_options(factory, confi
     assert all_failed.status == "failed"
 
 
+def test_include_failed_false_leaves_out_products_whose_last_answer_failed(factory, config_dir):
+    competitor_id = setup_products(factory, config_dir, {"A1": "ST", "ZZ": "ST", "A2": "ST"})
+    run(factory, competitor_id, FakeApi(), ApiPriceRefreshOptions(references=["A1", "ZZ"]))
+    assert observations(factory)["ZZ"][0].error_code == "0004"  # unknown product
+
+    # default: everything is asked again
+    api = FakeApi()
+    run(factory, competitor_id, api)
+    assert sorted(line.product_id for call in api.calls for line in call) == ["A1", "A2", "ZZ"]
+
+    # without the failed ones: A1 (priced) and A2 (never asked) only, in one enquiry
+    api = FakeApi()
+    options = ApiPriceRefreshOptions(include_failed=False)
+    result = run(factory, competitor_id, api, options)
+    assert [[line.product_id for line in call] for call in api.calls] == [["A1", "A2"]]
+    assert result.status == "succeeded" and result.counters["products_selected"] == 2
+    with transaction(factory) as s:
+        assert api_pricing.count_selection(s, competitor_id, {"include_failed": False}) == 2
+
+
 def test_task_availability(factory, config_dir, monkeypatch):
     setup_products(factory, config_dir, {"A1": "ST"})
     with transaction(factory) as s:

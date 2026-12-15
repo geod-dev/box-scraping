@@ -85,6 +85,11 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--product", action="append", default=[], help="catalog reference (repeatable)")
     s.add_argument("--skip-fresh-hours", type=float)
     s.add_argument("--include-missing", action="store_true")
+    s.add_argument(
+        "--exclude-failed",
+        action="store_true",
+        help="leave out the products whose latest API answer was an error or had no price",
+    )
     s.add_argument("--limit", type=int)
     s.set_defaults(func=cmd_api_price_refresh)
 
@@ -387,6 +392,7 @@ def cmd_api_price_refresh(args: argparse.Namespace, settings: Any) -> int:
         references=args.product,
         skip_fresh_hours=args.skip_fresh_hours,
         include_missing=args.include_missing,
+        include_failed=not args.exclude_failed,
         limit=args.limit,
     )
     client = make_client(pricing)

@@ -65,8 +65,13 @@ def add_competitor_offer(factory, ref: str, price: str, *, status: str = "valida
 # --------------------------------------------------------------------------- pricing
 
 
+def setup_pricing(factory, config_dir) -> int:  # noqa: F811
+    """Only A1 has an Antalis customer price (cost 0.648 per unit, 0.81 on the web): A2 is not priced."""
+    return setup(factory, config_dir, api_priced=("A1",))
+
+
 def test_pricing_settings_and_preview(factory, config_dir, client):  # noqa: F811
-    setup(factory, config_dir)
+    setup_pricing(factory, config_dir)
     add_competitor_offer(factory, "A1", "0.90")
 
     settings = client.get("/api/v1/pricing/settings").json()
@@ -75,16 +80,14 @@ def test_pricing_settings_and_preview(factory, config_dir, client):  # noqa: F81
     assert settings["competitors_available"] == [{"key": "plain", "name": "Plain competitor"}]
 
     preview = client.post("/api/v1/pricing/preview", json={}).json()
-    assert preview["summary"]["products"] == 2  # A1, A2 (OLD is missing)
-    a1 = next(q for q in preview["items"] if q["reference"] == "A1")
-    assert a1["list_price"] == "0.8100" and a1["cost_source"] == "list"
-    # cheapest 0.90 - 3 % = 0.873 < cost (0.81) + 10 % = 0.891: raised to the floor, rounded up
-    assert a1["rule"] == "min_margin" and a1["price"] == "0.9000"
+    assert preview["summary"]["products"] == 1  # A1 only: A2 has no API price, OLD is missing
+    a1 = preview["items"][0]
+    assert a1["reference"] == "A1" and a1["list_price"] == "0.8100" and a1["cost_source"] == "api"
+    # cheapest 0.90 - 3 % = 0.873, above cost (0.648) + 10 %: the competitor price, rounded
+    assert a1["rule"] == "competitor" and a1["price"] == "0.8700"
     assert a1["offers"][0]["used"] is True
-    a2 = next(q for q in preview["items"] if q["reference"] == "A2")
-    assert a2["rule"] == "no_price"
 
-    draft = {"list_discount_percent": "20", "adjust_percent": "-2"}
+    draft = {"adjust_percent": "-2"}
     preview = client.post("/api/v1/pricing/preview", json={"settings": draft, "rule": "competitor"}).json()
     assert preview["total"] == 1
     assert preview["items"][0]["price"] == "0.8800"  # 0.90 - 2 % = 0.882, rounded; cost 0.648
@@ -99,10 +102,10 @@ def test_pricing_settings_and_preview(factory, config_dir, client):  # noqa: F81
 
 
 def test_pricing_formula_preview_and_validation(factory, config_dir, client):  # noqa: F811
-    setup(factory, config_dir)
+    setup_pricing(factory, config_dir)
     add_competitor_offer(factory, "A1", "0.90")
 
-    formula = {"mode": "formula", "formula": "round_to(plain * 0.98, 0.05)", "list_discount_percent": "20"}
+    formula = {"mode": "formula", "formula": "round_to(plain * 0.98, 0.05)"}
     preview = client.post("/api/v1/pricing/preview", json={"settings": formula, "search": "A1"}).json()
     a1 = preview["items"][0]
     assert a1["rule"] == "formula" and a1["price"] == "0.9000"  # 0.882 -> 0.90
@@ -117,9 +120,8 @@ def test_pricing_formula_preview_and_validation(factory, config_dir, client):  #
 
 
 def test_shop_price_update_job_pushes_changed_prices_only(factory, config_dir, monkeypatch, client):  # noqa: F811
-    competitor_id = setup(factory, config_dir)
+    competitor_id = setup_pricing(factory, config_dir)
     add_competitor_offer(factory, "A1", "0.90")
-    client.put("/api/v1/pricing/settings", json={"list_discount_percent": "20"})
     shop = FakeShop()
     run(factory, competitor_id, shop, references=["A1"])  # only A1 is in the shop
     monkeypatch.setattr(shop_tasks, "connect", lambda config: shop)
@@ -136,10 +138,9 @@ def test_shop_price_update_job_pushes_changed_prices_only(factory, config_dir, m
     job = env.job(job_id)
     assert job.status == "succeeded", job.error
     assert job.counters["prices_updated"] == 1
-    assert job.counters["products_without_price"] == 1  # A2: no price at all
     a1 = shop.listing("A1")
     assert a1.price.net == Decimal("0.8700")  # 0.90 - 3 % = 0.873, rounded
-    assert a1.price.gross == Decimal("1.04") and a1.cost is None  # no customer cost from the pricing API
+    assert a1.price.gross == Decimal("1.04") and a1.cost == Decimal("0.648")  # the customer cost of the API
     with transaction(factory) as s:
         sent = s.scalars(select(ShopPrice)).all()
         assert [(r.net_price, r.rule, r.job_id) for r in sent] == [(Decimal("0.8700"), "competitor", job_id)]

@@ -152,6 +152,11 @@ class ApiPriceRefreshOptionsIn(BaseModel):
         None, ge=0, description="skip products priced by the API less than N hours ago"
     )
     include_missing: bool = Field(False, description="also price products flagged missing")
+    include_failed: bool = Field(
+        True,
+        description="false: leave out the products whose latest API answer was an error or had no price "
+        "(products never priced are kept)",
+    )
     limit: int | None = Field(None, ge=1)
 
 
@@ -1402,10 +1407,6 @@ class PricingSettingsIn(BaseModel):
         Decimal("3"), ge=1, le=100, description="competitor prices N times above/below the Antalis price are ignored"
     )
     unknown_tax_is_incl: bool = Field(False, description="competitor prices of unknown tax mode include VAT")
-    use_api_cost: bool = Field(True, description="cost = Antalis customer price (pricing API) when available")
-    list_discount_percent: Decimal = Field(
-        Decimal("0"), ge=0, lt=100, description="cost = Antalis list price minus this, without API price"
-    )
     min_margin_percent: Decimal = Field(Decimal("10"), ge=-50, le=1000)
     max_margin_percent: Decimal | None = Field(None, ge=-50, le=10000)
     fallback_margin_percent: Decimal = Field(Decimal("25"), ge=-50, le=1000, description="when no competitor price")
@@ -1460,7 +1461,7 @@ class PriceQuoteOut(BaseModel):
     category: str | None
     list_price: Decimal | None
     cost: Decimal | None
-    cost_source: Literal["api", "list"] | None
+    cost_source: Literal["api"] | None
     cost_note: str | None
     reference_price: Decimal | None
     target_price: Decimal | None

@@ -139,6 +139,7 @@ export function TaskDialog({
   const [limit, setLimit] = useState("");
   const [updateDetails, setUpdateDetails] = useState(true);
   const [includeMissing, setIncludeMissing] = useState(false);
+  const [includeFailed, setIncludeFailed] = useState(true);
   const [threshold, setThreshold] = useState("");
   const [dryRun, setDryRun] = useState(false);
   const [referencesText, setReferencesText] = useState("");
@@ -207,7 +208,7 @@ export function TaskDialog({
     if (Object.values(numbers).some((n) => Number.isNaN(n))) return { invalid: "Advanced options: enter positive numbers or leave the fields empty." };
     if (task !== "catalog_sync" && numbers.limit === 0) return { invalid: "Advanced options: the number of products must be at least 1." };
     if (task === "catalog_sync") return { options: { ...options, ...numbers, skipProducts } };
-    if (task === "api_price_refresh") return { options: { ...options, ...numbers, includeMissing } };
+    if (task === "api_price_refresh") return { options: { ...options, ...numbers, includeMissing, includeFailed } };
     return { options: { ...options, ...numbers, updateDetails, includeMissing } };
   }
 
@@ -372,6 +373,7 @@ export function TaskDialog({
                     <NumberField id="skip-fresh" label="Skip products priced by the API less than … hours ago" value={skipFreshHours} onChange={setSkipFreshHours} placeholder="None" step="any" />
                     <NumberField id="limit" label="At most … products" value={limit} onChange={setLimit} placeholder="All" />
                     <CheckField id="include-missing" checked={includeMissing} onChange={setIncludeMissing} label="Include the products flagged missing" />
+                    <CheckField id="include-failed" checked={includeFailed} onChange={setIncludeFailed} label="Include the products whose last API answer was an error or had no price" />
                   </>
                 ) : null}
                 {task === "shop_export" ? (

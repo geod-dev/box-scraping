@@ -859,8 +859,6 @@ export type PricingSettings = {
   max_price_age_days: number;
   max_price_ratio: string;
   unknown_tax_is_incl: boolean;
-  use_api_cost: boolean;
-  list_discount_percent: string;
   min_margin_percent: string;
   max_margin_percent: string | null;
   fallback_margin_percent: string;
@@ -897,7 +895,7 @@ export type PriceQuote = {
   category: string | null;
   list_price: string | null;
   cost: string | null;
-  cost_source: "api" | "list" | null;
+  cost_source: "api" | null;
   cost_note: string | null;
   reference_price: string | null;
   target_price: string | null;

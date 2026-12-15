@@ -64,7 +64,12 @@ def product(competitor_id: int, category_id: int | None, ref: str, **extra_field
     )
 
 
-def setup(factory, config_dir) -> int:
+API_COSTS = {"A1": Decimal("6.48"), "A2": Decimal("5"), "OLD": Decimal("5")}  # per 10 units
+
+
+def setup(factory, config_dir, api_priced=("A1", "A2", "OLD")) -> int:
+    """The toy catalog: A1, A2, OLD (missing) and WEB (a web price only, never priced by the API). Only
+    the ``api_priced`` references have an Antalis customer price: the others are not for the shop."""
     configs = load_competitor_configs(config_dir)
     with transaction(factory) as s:
         for config in configs.values():
@@ -80,6 +85,18 @@ def setup(factory, config_dir) -> int:
         s.add(product(competitor.id, leaf.id, "A1"))
         s.add(product(competitor.id, leaf.id, "A2"))
         s.add(product(competitor.id, None, "OLD", status="missing"))
+        s.add(product(competitor.id, leaf.id, "WEB"))
+        s.flush()
+        for ref in api_priced:
+            s.add(
+                ApiPriceObservation(
+                    product_id=s.scalar(select(Product.id).where(Product.catalog_reference == ref)),
+                    observed_at=utcnow(),
+                    source="antalis_stock_price",
+                    requested_quantity=Decimal(10),
+                    line_amount=API_COSTS[ref],
+                )
+            )
         s.flush()
         a1 = s.scalar(select(Product).where(Product.catalog_reference == "A1"))
         s.execute(  # the scraped price of A1 (A2 was never priced)
@@ -147,6 +164,17 @@ def test_export_creates_then_updates_without_duplicates(factory, config_dir):
     assert a1.status == "active" and a1.price.net == Decimal("0.8100")
     assert shop.listing("A2").status == "draft"  # never published without a price
     assert published.counters["products_kept_unpublished_without_price"] == 1
+
+
+def test_products_without_api_price_are_not_exported(factory, config_dir):
+    competitor_id = setup(factory, config_dir)
+    shop = FakeShop()
+    result = run(factory, competitor_id, shop, references=["A1", "WEB"])  # WEB: web price only
+    assert set(shop.listings) == {"A1"}
+    assert result.counters["not_found_references"] == ["WEB"] and result.status == "partial"
+    whole = FakeShop()
+    run(factory, competitor_id, whole)  # the whole catalog: the active products with an API price
+    assert set(whole.listings) == {"A1", "A2"}
 
 
 def test_adoption_failures_and_documents_being_processed(factory, config_dir):

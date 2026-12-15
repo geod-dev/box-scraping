@@ -209,14 +209,14 @@ setup are in [shop.md](shop.md). References not in the scraped catalog are liste
 ### Pricing rule and task `shop_price_update` (selling prices of the shop)
 
 The dashboard's **Pricing** page edits the rule (stored in `app_settings`, key `pricing`) and
-previews the price of every active Antalis product before it is saved
+previews the price of every active Antalis product **that has an Antalis customer price from the pricing API** (web-only products cannot be ordered, so they are neither priced nor exported to the shop) before it is saved
 (`POST /api/v1/pricing/preview` with an unsaved rule). Everything is the price excl. VAT of one
 sales unit of the Antalis product (`services/pricing.py`):
 
 | step | rule |
 |---|---|
 | competitor prices | latest first-tier price of each associated competitor product (validated matches, plus auto matches unless disabled). Left out, with the reason shown: not per unit, other currency, older than `max_price_age_days`, competitor not followed, more than `max_price_ratio` x above/below the Antalis price (usually another pack size). `incl_tax` prices are converted with `vat_percent` |
-| cost | Antalis customer price from the pricing API (operation C) when its unit is the web price unit and it is plausible (0.2x to 1.5x the web price); else the Antalis web price minus `list_discount_percent` |
+| cost | Antalis customer price from the pricing API (operation C) when its unit is the web price unit and it is plausible (0.2x to 1.5x the web price); otherwise the product gets no price (never a cost derived from the web price) |
 | price | `cheapest`/`median`/`average` of the kept competitor prices + `adjust_percent`; no kept price: cost + `fallback_margin_percent` |
 | limits | never below cost + `min_margin_percent` (rounded up), never above cost + `max_margin_percent` (optional) or the Antalis web price (`cap_at_list_price`); rounded to `round_to` |
 

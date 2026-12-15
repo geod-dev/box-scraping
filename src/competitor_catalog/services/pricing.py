@@ -1,12 +1,13 @@
 """Selling prices of the shop, computed from the competitors' prices (Pricing page).
 
-For each reference (Antalis) product, everything is brought to the price excl. VAT of ONE
-sales unit of the Antalis product:
+Only the Antalis products with a customer price answered by the pricing API (operation C) are
+priced: the web prices cannot be ordered. For each of them, everything is brought to the price
+excl. VAT of ONE sales unit of the Antalis product:
 
-* **list price**: the latest Antalis web price (first tier);
-* **cost**: the Antalis customer price answered by the pricing API (operation C) when it is
-  for the same unit and plausible, else the list price minus the purchase discount of the
-  rule (``list_discount_percent``);
+* **list price**: the latest Antalis web price (first tier), a reference only;
+* **cost**: the Antalis customer price answered by the pricing API when it is for the same
+  unit and plausible; without a usable cost the product gets no price (the margin limits cannot
+  be kept);
 * **competitor prices**: the latest first-tier price of every competitor product associated
   with it (validated matches, and auto matches when the rule says so). A price is left out,
   with its reason, when it is not per unit, in another currency, too old, from a competitor
@@ -43,6 +44,7 @@ from sqlalchemy.orm import Session
 
 from competitor_catalog.db.models import AppSetting, Competitor, Product, ProductMatch
 from competitor_catalog.services import pricing_formula
+from competitor_catalog.services.api_price_refresh import has_api_price
 from competitor_catalog.shop.config import sells_in_shop
 
 SETTINGS_KEY = "pricing"
@@ -79,8 +81,6 @@ class PricingSettings:
     max_price_age_days: int = 60
     max_price_ratio: Decimal = Decimal("3")  # competitor price kept within list/ratio .. list*ratio
     unknown_tax_is_incl: bool = False  # competitor prices of unknown tax mode: incl. VAT?
-    use_api_cost: bool = True  # Antalis customer price (pricing API) as cost when available
-    list_discount_percent: Decimal = Decimal("0")  # cost = list price - this, without API price
     min_margin_percent: Decimal = Decimal("10")  # on cost
     max_margin_percent: Decimal | None = None  # on cost; None = no maximum
     fallback_margin_percent: Decimal = Decimal("25")  # on cost, when no competitor price is kept
@@ -114,8 +114,6 @@ class PricingSettings:
             raise PricingError("max_price_ratio must be at least 1")
         if not Decimal("-90") <= self.adjust_percent <= Decimal("200"):
             raise PricingError("adjust_percent must be between -90 and 200")
-        if not ZERO <= self.list_discount_percent < HUNDRED:
-            raise PricingError("list_discount_percent must be between 0 and 100")
         if self.min_margin_percent < Decimal("-50"):
             raise PricingError("min_margin_percent must be at least -50")
         if self.max_margin_percent is not None and self.max_margin_percent < self.min_margin_percent:
@@ -229,6 +227,8 @@ def load_inputs(
     stmt = select(Product).where(
         Product.competitor_id == reference_id, Product.status == "active", Product.catalog_reference.is_not(None)
     )
+    # only the products with an Antalis customer price (pricing API) can be ordered: no web-only product
+    stmt = stmt.where(has_api_price())
     if references:
         stmt = stmt.where(Product.catalog_reference.in_(references))
     if search:
@@ -340,7 +340,7 @@ class PriceQuote:
     category: str | None
     list_price: Decimal | None
     cost: Decimal | None
-    cost_source: str | None  # api | list
+    cost_source: str | None  # api (the only source of a cost)
     cost_note: str | None
     reference_price: Decimal | None  # cheapest/median/average of the kept competitor prices
     target_price: Decimal | None  # before the margin limits and rounding
@@ -411,6 +411,33 @@ def check_formula(session: Session, settings: PricingSettings) -> None:
         raise PricingError(f"formula: {exc}") from None
 
 
+def _no_price(
+    inputs: ProductInputs, list_price: Decimal | None, note: str | None, offers: list[OfferQuote]
+) -> PriceQuote:
+    """The quote of a product without a usable Antalis customer price: without cost there is no
+    margin to keep, so no price is given."""
+    return PriceQuote(
+        inputs.product_id,
+        inputs.reference,
+        inputs.title,
+        inputs.image_url,
+        inputs.category,
+        _q(list_price),
+        None,
+        None,
+        note,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        "no_price",
+        "no usable Antalis customer price (pricing API)",
+        offers,
+    )
+
+
 def quote(inputs: ProductInputs, settings: PricingSettings, now: datetime | None = None) -> PriceQuote:
     now = now or datetime.now(UTC)
     vat = settings.vat_percent
@@ -418,10 +445,10 @@ def quote(inputs: ProductInputs, settings: PricingSettings, now: datetime | None
     if inputs.list_row is not None and inputs.list_row.price > 0:
         list_price = net_unit_price(inputs.list_row, vat, unknown_is_incl=False)
 
-    # cost
+    # cost: the customer price of the pricing API, never derived from the web price
     cost, source, note = None, None, None
     api = inputs.api_cost
-    if settings.use_api_cost and api is not None:
+    if api is not None:
         api_unit = api.amount / api.quantity
         web_unit = inputs.list_row.unit_code if inputs.list_row else None
         if api.unit and web_unit and api.unit != web_unit:
@@ -432,8 +459,6 @@ def quote(inputs: ProductInputs, settings: PricingSettings, now: datetime | None
             note = f"API price ignored: {_q(api_unit, '0.01')} is implausible next to the list price"
         else:
             cost, source = api_unit, "api"
-    if cost is None and list_price is not None:
-        cost, source = list_price * (1 - settings.list_discount_percent / HUNDRED), "list"
 
     # competitor prices
     oldest = now - timedelta(days=settings.max_price_age_days)
@@ -492,13 +517,16 @@ def quote(inputs: ProductInputs, settings: PricingSettings, now: datetime | None
         else:
             reference_price = sum(kept) / len(kept)
 
+    if cost is None:
+        return _no_price(inputs, list_price, note, offers)
+
     # the rule
     up = False
     formula_value: Decimal | None = None
     formula_failed = False
     if settings.mode == "formula":
         formula = pricing_formula.compile_formula(settings.formula)
-        variables = formula_variables(cost, list_price, cost if source == "api" else None, kept, kept_by_competitor)
+        variables = formula_variables(cost, list_price, cost, kept, kept_by_competitor)
         try:
             formula_value = formula.evaluate(variables)
         except pricing_formula.FormulaError as exc:
@@ -519,48 +547,26 @@ def quote(inputs: ProductInputs, settings: PricingSettings, now: datetime | None
             f"{settings.reference} of {len(kept)} competitor price(s) {_q(reference_price, '0.01')} "
             f"{sign}{settings.adjust_percent.normalize():f} %"
         )
-    elif cost is not None:
+    else:
         target = cost * (1 + settings.fallback_margin_percent / HUNDRED)
         rule = "fallback"
         why = "the formula gives no price" if settings.mode == "formula" else "no usable competitor price"
         explanation = f"{why}: cost + {settings.fallback_margin_percent.normalize():f} %"
-    else:
-        return PriceQuote(
-            inputs.product_id,
-            inputs.reference,
-            inputs.title,
-            inputs.image_url,
-            inputs.category,
-            _q(list_price),
-            None,
-            None,
-            note,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            "no_price",
-            "no Antalis price and no usable competitor price",
-            offers,
-        )
     price = target
-    if cost is not None:
-        floor = cost * (1 + settings.min_margin_percent / HUNDRED)
-        if price < floor:
-            price, rule, up = floor, "min_margin", True
-            explanation += f"; raised to cost + {settings.min_margin_percent.normalize():f} % (minimum margin)"
-        elif settings.max_margin_percent is not None:
-            ceiling = cost * (1 + settings.max_margin_percent / HUNDRED)
-            if price > ceiling:
-                price, rule = ceiling, "max_margin"
-                explanation += f"; lowered to cost + {settings.max_margin_percent.normalize():f} % (maximum margin)"
+    floor = cost * (1 + settings.min_margin_percent / HUNDRED)
+    if price < floor:
+        price, rule, up = floor, "min_margin", True
+        explanation += f"; raised to cost + {settings.min_margin_percent.normalize():f} % (minimum margin)"
+    elif settings.max_margin_percent is not None:
+        ceiling = cost * (1 + settings.max_margin_percent / HUNDRED)
+        if price > ceiling:
+            price, rule = ceiling, "max_margin"
+            explanation += f"; lowered to cost + {settings.max_margin_percent.normalize():f} % (maximum margin)"
     if settings.cap_at_list_price and list_price is not None and price > list_price and rule != "min_margin":
         price, rule = list_price, "list_cap"
         explanation += "; capped at the Antalis price"
     price = round_price(price, settings.round_to, up=up)
-    margin = (price - cost) / cost * HUNDRED if cost else None
+    margin = (price - cost) / cost * HUNDRED
     vs_list = (price - list_price) / list_price * HUNDRED if list_price else None
     return PriceQuote(
         inputs.product_id,

@@ -85,8 +85,9 @@ class ShopPriceUpdate:
             elif not options.force and sent.get(q.product_id) == q.price:
                 counters["prices_unchanged"] += 1
             else:
-                cost = q.cost if q.cost_source == "api" else None  # a list price is not a cost
-                todo.append((q, PriceChange(listing_ref(listings[q.product_id]), Price(q.price, q.gross_price), cost)))
+                todo.append(
+                    (q, PriceChange(listing_ref(listings[q.product_id]), Price(q.price, q.gross_price), q.cost))
+                )
 
         self.observer.progress(STEP, 0, len(todo))
         for start in range(0, len(todo), BATCH):

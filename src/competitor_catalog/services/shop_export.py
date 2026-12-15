@@ -27,6 +27,7 @@ from competitor_catalog.db import repositories as repo
 from competitor_catalog.db.models import Category, Product, ShopListing, ShopPrice
 from competitor_catalog.db.session import transaction
 from competitor_catalog.services import pricing
+from competitor_catalog.services.api_price_refresh import has_api_price
 from competitor_catalog.services.runs import RunObserver
 from competitor_catalog.services.shop_tasks import ShopTaskError, ShopTaskResult, Tally, listing_ref
 from competitor_catalog.shop.config import ShopConfig
@@ -80,7 +81,11 @@ def terms(listing: Listing, *, is_new: bool, options: ShopExportOptions) -> Term
 
 
 def select_products_stmt(session: Session, competitor_id: int, options: ShopExportOptions) -> Select[tuple[Product]]:
-    stmt = select(Product).where(Product.competitor_id == competitor_id, Product.catalog_reference.is_not(None))
+    # only the products with an Antalis customer price (pricing API) go to the shop: the web prices
+    # cannot be ordered
+    stmt = select(Product).where(
+        Product.competitor_id == competitor_id, Product.catalog_reference.is_not(None), has_api_price()
+    )
     if not options.include_missing:
         stmt = stmt.where(Product.status == "active")
     if options.category:
@@ -177,7 +182,8 @@ class ShopExport:
     def _not_found_error(self) -> str | None:
         if not self.not_found:
             return None
-        return f"{len(self.not_found)} reference(s) not in the scraped catalog: {', '.join(self.not_found[:10])}"
+        listed = ", ".join(self.not_found[:10])
+        return f"{len(self.not_found)} reference(s) not in the scraped catalog or without API price: {listed}"
 
     # ------------------------------------------------------------------ database
     def _load(self, options: ShopExportOptions) -> list[_Item]:

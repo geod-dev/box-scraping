@@ -69,8 +69,6 @@ function rulePart(settings: PricingSettingsOut): PricingSettings {
     max_price_age_days: settings.max_price_age_days,
     max_price_ratio: settings.max_price_ratio,
     unknown_tax_is_incl: settings.unknown_tax_is_incl,
-    use_api_cost: settings.use_api_cost,
-    list_discount_percent: settings.list_discount_percent,
     min_margin_percent: settings.min_margin_percent,
     max_margin_percent: settings.max_margin_percent,
     fallback_margin_percent: settings.fallback_margin_percent,
@@ -252,8 +250,9 @@ export function PricingWorkbench({ initialSettings, initialPreview, referenceKey
           </Section>
 
           <Section title="3. Our cost" hint="The base of the margins.">
-            <Check id="api" checked={draft.use_api_cost} onChange={(v) => set("use_api_cost", v)} label="Use our Antalis customer price (pricing API) when there is one" />
-            <NumberRow id="discount" label="Purchase discount" suffix="%" value={draft.list_discount_percent} onChange={(v) => set("list_discount_percent", v)} hint="Without customer price: cost = Antalis web price minus this discount." />
+            <p className="text-sm text-muted-foreground">
+              Our cost is the Antalis customer price answered by the pricing API. A product without one cannot be ordered: it is neither listed here nor sold in the shop. A customer price that is in another unit or implausible next to the web price is ignored, and the product gets no price.
+            </p>
           </Section>
 
           <Section title="4. Safety limits" hint={draft.mode === "formula" ? "Applied to the result of the formula." : "Applied after the competitor price."}>
@@ -430,7 +429,6 @@ function normalize(s: PricingSettings): PricingSettings {
     ...s,
     adjust_percent: clean(s.adjust_percent),
     max_price_ratio: clean(s.max_price_ratio),
-    list_discount_percent: clean(s.list_discount_percent),
     min_margin_percent: clean(s.min_margin_percent),
     max_margin_percent: s.max_margin_percent === null ? null : clean(s.max_margin_percent),
     fallback_margin_percent: clean(s.fallback_margin_percent),
@@ -472,7 +470,7 @@ function QuoteRow({ quote: q, open, onToggle }: { quote: PriceQuote; open: boole
         <TableCell className="text-right tabular-nums">
           {formatPrice(q.cost)}
           <p className="text-[11px] whitespace-nowrap text-muted-foreground">
-            {q.cost_source === "api" ? `API · web ${formatPrice(q.list_price)}` : q.list_price !== null && q.cost !== null && Number(q.cost) !== Number(q.list_price) ? `web ${formatPrice(q.list_price)}` : q.cost_source ? "= web price" : "no Antalis price"}
+            {q.cost_source === "api" ? `API · web ${formatPrice(q.list_price)}` : "no usable API price"}
           </p>
         </TableCell>
         <TableCell className="text-right tabular-nums">
